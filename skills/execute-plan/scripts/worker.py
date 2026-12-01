@@ -1,0 +1,568 @@
+#!/usr/bin/env python3
+"""Run one build-plan task on an opencode worker, then measure the result yourself.
+
+Usage:
+  worker.py doctor   [--model M] [--live]
+  worker.py run      --plan P --task Tn --worktree DIR [--base REF] [--model M] [--timeout SEC]
+                     [--notes FILE] [--message FILE] [--session ID] [--run-id ID]
+                     [--setup CMD | --no-setup] [--also T1,T2] [--suite]
+  worker.py check    --plan P --task Tn --worktree DIR [--base REF] [--also T1,T2] [--suite]
+                     [--run-id ID]
+  worker.py baseline --plan P --worktree DIR
+
+run      builds the brief from the plan (or sends --message FILE instead: a fix-up with --session
+         continues the task's opencode session, a conflict brief without it starts a fresh one),
+         runs the install command (not when continuing a session), runs opencode headless in DIR,
+         then runs `check`.
+check    measures DIR against the task without an agent: commits and diff since the merge base
+         with --base, guard flags, the task's verify commands (plus --also tasks' verify, plus
+         the plan's typecheck, lint and whole test suite with --suite).
+baseline runs the plan's typecheck, lint and whole suite in DIR and records the exit codes, so
+         later --suite results can tell new failures from old ones.
+
+Results go to <git-common-dir>/execute-plan/<plan>/<run-id>/ (result.json, report.md,
+transcript.jsonl, verify/). The last lines printed are a digest; trust it over the worker's report.
+
+Exit codes: 0 finished (read the digest for pass or fail), 1 could not run, 2 bad usage.
+"""
+import argparse
+import fnmatch
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True  # keep the skill folder free of __pycache__
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import plan as planlib  # noqa: E402
+
+SKILL_DIR = planlib.SKILL_DIR
+OPENCODE_CONFIG = os.path.join(SKILL_DIR, "config", "opencode-worker.json")
+DEFAULT_MODEL = os.environ.get("EXECUTE_PLAN_MODEL", "opencode-go/deepseek-v4.1-flash")
+DEFAULT_TIMEOUT = 1800
+CMD_TIMEOUT = 900
+SETUP_TIMEOUT = 900
+
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|[._-](test|spec)\.[a-z]+$|(^|/)test_[^/]+\.py$|_test\.go$")
+SKIP_MARKERS = re.compile(
+    r"\.skip\(|\bxit\(|\bxdescribe\(|\bxtest\(|\.only\(|\bit\.todo\(|\btest\.todo\(|"
+    r"@pytest\.mark\.(skip|xfail)|@unittest\.skip|\bt\.Skip(Now|f)?\(|#\[ignore\]|@Disabled\b|@Ignore\b")
+TODO_MARKERS = re.compile(r"\b(TODO|FIXME|XXX)\b|NotImplementedError|unimplemented!\(|todo!\(")
+ARTIFACTS = re.compile(r"(^|/)(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|node_modules)(/|$)")
+ASSERTION = re.compile(r"\b(assert\w*|expect|should|require\.\w+|t\.(Error|Fatal)f?)\b")
+
+
+def die(msg, code=1):
+    print(f"worker.py: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def git(wt, *args, check=True):
+    r = subprocess.run(["git", "-C", wt, *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        die(f"git {' '.join(args)} failed: {r.stderr.strip()}")
+    return r.stdout
+
+
+def run_dir(wt, plan_name, run_id):
+    common = git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    d = os.path.join(common, "execute-plan", plan_name, run_id)
+    os.makedirs(os.path.join(d, "verify"), exist_ok=True)
+    return d
+
+
+def resolve_model(arg, plan):
+    if arg:
+        return arg
+    wm = plan.get("worker_model") or ""
+    return wm if "/" in wm else DEFAULT_MODEL
+
+
+def run_shell(cmd, cwd, timeout, log_path):
+    """Run cmd with bash in cwd, output to log_path. Returns (exit, seconds, output)."""
+    t0 = time.time()
+    with open(log_path, "w") as log:
+        log.write(f"$ {cmd}\n")
+        log.flush()
+        p = subprocess.Popen(["bash", "-c", cmd], cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+                             start_new_session=True)
+        try:
+            code = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            code = 124
+            log.write(f"\n[timed out after {timeout}s]\n")
+    with open(log_path, errors="replace") as f:
+        out = f.read()
+    return code, round(time.time() - t0, 1), out
+
+
+def tail(text, n=15):
+    lines = text.rstrip("\n").splitlines()
+    return "\n".join(lines[-n:])
+
+
+def expect_hints(expect, output):
+    """Quoted strings in an expect: line that the output does not contain."""
+    wanted = re.findall(r'"([^"]+)"', expect) + re.findall(r"`([^`]+)`", expect)
+    return [w for w in wanted if w not in output]
+
+
+def expected_exit(expect):
+    m = re.search(r"\bexit(?: code)?\s+(\d+)", expect)
+    return int(m.group(1)) if m else 0
+
+
+def run_verify(items, wt, vdir, prefix):
+    results = []
+    for i, item in enumerate(items, 1):
+        log = os.path.join(vdir, f"{prefix}-{i}.log")
+        code, secs, out = run_shell(item["cmd"], wt, CMD_TIMEOUT, log)
+        want = expected_exit(item.get("expect", ""))
+        missing = expect_hints(item.get("expect", ""), out) if code == want else []
+        verdict = "fail" if code != want else ("check" if missing else "pass")
+        results.append({"source": prefix, "cmd": item["cmd"], "expect": item.get("expect", ""),
+                        "exit": code, "expected_exit": want, "seconds": secs, "verdict": verdict,
+                        "missing_from_output": missing, "log": log, "tail": tail(out)})
+    return results
+
+
+def baseline_path(wt, plan_name):
+    common = git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    return os.path.join(common, "execute-plan", plan_name, "baseline.json")
+
+
+def suite_items(plan):
+    return [{"cmd": plan["commands"][k], "expect": "exit 0", "name": k}
+            for k in ("typecheck", "lint", "test_suite") if k in plan["commands"]]
+
+
+def other_checkouts(wt):
+    """HEAD and status of the repo's other worktrees, to catch a worker editing outside its own.
+    Task worktrees (branch task/...) are skipped: parallel workers change those legitimately."""
+    states, path = {}, None
+    for line in git(wt, "worktree", "list", "--porcelain").splitlines() + [""]:
+        if line.startswith("worktree "):
+            path, branch = line[9:], ""
+        elif line.startswith("branch "):
+            branch = line[7:]
+        elif not line and path:
+            if (os.path.realpath(path) != os.path.realpath(wt) and os.path.isdir(path)
+                    and not branch.startswith("refs/heads/task/")):
+                head = git(path, "rev-parse", "HEAD", check=False).strip()
+                status = git(path, "status", "--porcelain", check=False)
+                states[path] = (head, status)
+            path = None
+    return states
+
+
+def matches(path, patterns):
+    for p in patterns:
+        if path == p or fnmatch.fnmatch(path, p) or path.startswith(p.rstrip("/") + "/"):
+            return True
+    return False
+
+
+def measure(plan, task, wt, base, also, suite, rdir):
+    start = git(wt, "merge-base", "HEAD", base).strip()
+    head = git(wt, "rev-parse", "HEAD").strip()
+    commits = [l for l in git(wt, "log", "--format=%H%x09%s", f"{start}..HEAD").splitlines() if l]
+    bodies = git(wt, "log", "--format=%B%x00", f"{start}..HEAD")
+
+    numstat = [l.split("\t") for l in git(wt, "diff", "--numstat", f"{start}..HEAD").splitlines() if l]
+    added = sum(int(a) for a, _, _ in numstat if a.isdigit())
+    removed = sum(int(r) for _, r, _ in numstat if r.isdigit())
+    name_status = [l.split("\t") for l in git(wt, "diff", "--name-status", f"{start}..HEAD").splitlines() if l]
+    changed = sorted({row[-1] for row in name_status})
+    deleted = sorted(row[1] for row in name_status if row[0] == "D")
+    porcelain = [l for l in git(wt, "status", "--porcelain").splitlines() if l]
+    dirty = sorted({l[3:].split(" -> ")[-1] for l in porcelain
+                    if not (l.startswith("??") and ARTIFACTS.search(l[3:]))})
+
+    patterns = [f["path"] for f in task["files"]]
+    outside = sorted(p for p in set(changed) | set(dirty) if not matches(p, patterns))
+
+    diff = git(wt, "diff", "-U0", f"{start}..HEAD")
+    cur_file, plus, skips, todos, assertions_removed = None, [], [], [], []
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            cur_file = line[6:] if line.startswith("+++ b/") else None
+        elif line.startswith("--- "):
+            continue
+        elif line.startswith("+") and cur_file:
+            text = line[1:]
+            plus.append(text)
+            if SKIP_MARKERS.search(text):
+                skips.append(f"{cur_file}: {text.strip()[:100]}")
+            if TODO_MARKERS.search(text):
+                todos.append(f"{cur_file}: {text.strip()[:100]}")
+        elif line.startswith("-") and cur_file and TEST_PATH.search(cur_file) and ASSERTION.search(line[1:]):
+            assertions_removed.append(f"{cur_file}: {line[1:].strip()[:100]}")
+    plus_text = "\n".join(plus)
+
+    def found(name):
+        variants = {name, name.lower(), name.replace(" ", "_"), name.lower().replace(" ", "_"),
+                    name.replace(" ", "-")}
+        hay = plus_text + "\n" + plus_text.lower()
+        return any(v in hay for v in variants)
+
+    missing_tests = [n for n in task["test_names"] if not found(n)]
+
+    flags = []
+    if not commits:
+        flags.append("no_commit")
+    if not changed and not dirty:
+        flags.append("no_changes")
+    if dirty:
+        flags.append("uncommitted_changes: " + ", ".join(dirty[:10]))
+    if outside:
+        flags.append("outside_files: " + ", ".join(outside[:20]))
+    if [d for d in deleted if TEST_PATH.search(d)]:
+        flags.append("test_files_deleted: " + ", ".join(d for d in deleted if TEST_PATH.search(d)))
+    if assertions_removed:
+        flags.append(f"assertions_removed ({len(assertions_removed)}): " + "; ".join(assertions_removed[:5]))
+    if skips:
+        flags.append(f"skip_or_only_markers ({len(skips)}): " + "; ".join(skips[:5]))
+    if todos:
+        flags.append(f"todo_or_stub ({len(todos)}): " + "; ".join(todos[:5]))
+    if missing_tests:
+        flags.append("test_names_not_in_diff: " + "; ".join(f'"{n}"' for n in missing_tests))
+    want_subject = f"{task['id']}: {task['title']}"
+    if commits:
+        first_subject = commits[-1].split("\t", 1)[1]
+        if first_subject != want_subject or f"Plan: {plan['name']}" not in bodies:
+            flags.append(f"commit_message: got \"{first_subject}\", want \"{want_subject}\" with trailer "
+                         f"\"Plan: {plan['name']}\"")
+
+    vdir = os.path.join(rdir, "verify")
+    manual = [v["text"] for v in task["verify"] if v["manual"]]
+    verify = run_verify([v for v in task["verify"] if not v["manual"]], wt, vdir, task["id"])
+    for tid in also:
+        other = planlib.find_task(plan, tid)
+        verify += run_verify([v for v in other["verify"] if not v["manual"]], wt, vdir, tid)
+    suite_results = []
+    if suite:
+        suite_results = run_verify(suite_items(plan), wt, vdir, "suite")
+        bp = baseline_path(wt, plan["name"])
+        base_exit = json.load(open(bp)) if os.path.isfile(bp) else {}
+        for r in suite_results:
+            if r["verdict"] == "fail" and base_exit.get(r["cmd"], 0) != 0:
+                r["verdict"] = "fail-at-baseline"
+
+    gating = [r for r in verify + suite_results if r["verdict"] != "fail-at-baseline"]
+    n_pass = sum(1 for r in gating if r["verdict"] == "pass")
+    if not gating:
+        overall = "none"
+    elif any(r["verdict"] == "fail" for r in gating):
+        overall = "fail"
+    elif any(r["verdict"] == "check" for r in gating):
+        overall = "check"
+    else:
+        overall = "pass"
+    return {
+        "start": start, "head": head, "commits": len(commits),
+        "commit_subjects": [c.split("\t", 1)[1] for c in reversed(commits)],
+        "diff": {"added": added, "removed": removed, "files": changed},
+        "flags": flags, "verify": verify, "suite": suite_results, "manual_checks": manual,
+        "verify_summary": f"{overall} ({n_pass}/{len(gating)})", "verify_overall": overall,
+    }
+
+
+def parse_transcript(path):
+    info = {"session": None, "tokens": {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0},
+            "cost": 0.0, "tool_calls": 0, "tool_errors": 0, "errors": [], "report": "",
+            "abs_paths": set()}
+    last_msg, texts = None, {}
+    if not os.path.isfile(path):
+        info["abs_paths"] = []
+        return info
+    for line in open(path, errors="replace"):
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        info["session"] = info["session"] or e.get("sessionID")
+        part = e.get("part") or {}
+        t = e.get("type")
+        if t == "step_finish":
+            tok = part.get("tokens") or {}
+            for k in ("input", "output", "reasoning"):
+                info["tokens"][k] += tok.get(k) or 0
+            info["tokens"]["cache_read"] += (tok.get("cache") or {}).get("read") or 0
+            info["cost"] += part.get("cost") or 0
+        elif t == "tool_use":
+            info["tool_calls"] += 1
+            state = part.get("state") or {}
+            if state.get("status") == "error":
+                info["tool_errors"] += 1
+            inp = state.get("input") or {}
+            for key in ("path", "filePath", "workdir", "cwd"):
+                v = inp.get(key)
+                if isinstance(v, str) and os.path.isabs(v):
+                    info["abs_paths"].add(v)
+        elif t == "text":
+            mid = part.get("messageID")
+            texts.setdefault(mid, []).append(part.get("text", ""))
+            last_msg = mid
+        elif t not in ("step_start",) and "error" in json.dumps(e).lower():
+            info["errors"].append(json.dumps(e)[:400])
+    if last_msg:
+        info["report"] = "\n".join(texts[last_msg]).strip()
+    info["cost"] = round(info["cost"], 4)
+    info["abs_paths"] = sorted(info["abs_paths"])
+    return info
+
+
+def worker_status(report):
+    m = re.search(r"STATUS:\s*\**\s*(DONE|BLOCKED)", report)
+    return m.group(1) if m else "NO_REPORT"
+
+
+def digest(res):
+    d = res["measure"]["diff"] if res.get("measure") else {"added": 0, "removed": 0, "files": []}
+    m = res.get("measure") or {}
+    head = (f"{res['task']} status={res['status']}"
+            + (f" worker={res['worker_status']}" if "worker_status" in res else "")
+            + f" verify={m.get('verify_summary', 'skipped')} flags={len(m.get('flags', []))}"
+            + f" commits={m.get('commits', 0)} diff=+{d['added']}/-{d['removed']} in {len(d['files'])} files")
+    if res.get("agent"):
+        a = res["agent"]
+        head += (f" tokens={a['tokens']['input']}in/{a['tokens']['output']}out cost=${a['cost']}"
+                 f" time={a['seconds']}s session={a['session']}")
+    lines = [head]
+    for f in m.get("flags", []):
+        lines.append(f"  flag: {f}")
+    for r in m.get("verify", []) + m.get("suite", []):
+        lines.append(f"  {r['verdict']:<5} [{r['source']}] {r['cmd']}  (exit {r['exit']}, {r['seconds']}s)")
+        if r["verdict"] != "pass":
+            lines.append(f"        expect: {r['expect']}")
+            if r["missing_from_output"]:
+                lines.append(f"        not in output: {r['missing_from_output']}")
+            if r["verdict"] == "fail":
+                lines += ["        | " + l for l in r["tail"].splitlines()]
+    for mc in m.get("manual_checks", []):
+        lines.append(f"  manual: {mc}")
+    if res.get("agent", {}).get("errors"):
+        lines.append(f"  agent errors: {len(res['agent']['errors'])} (see result.json)")
+    lines.append(f"  results: {res['run_dir']}")
+    return "\n".join(lines)
+
+
+def load_task(args):
+    plan = planlib.parse_plan(args.plan)
+    task = planlib.find_task(plan, args.task)
+    wt = os.path.abspath(args.worktree)
+    if not os.path.isdir(wt):
+        die(f"no worktree at {wt}")
+    base = args.base or plan["feature_branch"]
+    branch = git(wt, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    if branch in (base, plan["feature_branch"], plan.get("base")):
+        die(f"{wt} is on {branch}; run tasks in their own task worktree, not the integration one")
+    also = [t.strip() for t in (args.also or "").split(",") if t.strip()]
+    return plan, task, wt, base, also
+
+
+def cmd_check(args):
+    plan, task, wt, base, also = load_task(args)
+    rid = args.run_id or f"{plan['name']}-{task['id'].lower()}-check"
+    rdir = run_dir(wt, plan["name"], rid)
+    res = {"task": task["id"], "run_id": rid, "run_dir": rdir, "status": "checked",
+           "measure": measure(plan, task, wt, base, also, args.suite, rdir)}
+    json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+    print(digest(res))
+
+
+def cmd_run(args):
+    plan, task, wt, base, also = load_task(args)
+    if not shutil.which("opencode"):
+        die("opencode not on PATH")
+    rid = args.run_id or f"{plan['name']}-{task['id'].lower()}"
+    rdir = run_dir(wt, plan["name"], rid)
+    model = resolve_model(args.model, plan)
+    res = {"task": task["id"], "run_id": rid, "run_dir": rdir, "model": model, "worktree": wt}
+
+    if args.message:
+        prompt = open(args.message).read()
+    else:
+        notes = open(args.notes).read() if args.notes else ""
+        prompt, _ = planlib.fill_brief(plan, task, notes)
+    with open(os.path.join(rdir, "prompt.md"), "w") as f:
+        f.write(prompt)
+
+    setup = None if args.no_setup else (args.setup or (None if args.session else plan["commands"].get("install")))
+    if setup:
+        code, secs, out = run_shell(setup, wt, SETUP_TIMEOUT, os.path.join(rdir, "setup.log"))
+        res["setup"] = {"cmd": setup, "exit": code, "seconds": secs}
+        if code != 0:
+            res["status"] = "setup_error"
+            res["setup"]["tail"] = tail(out)
+            json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+            print(digest(res) + "\n  setup failed:\n" + "\n".join("        | " + l for l in tail(out).splitlines()))
+            return
+
+    cmd = ["opencode", "run", "--standalone", "--auto", "--format", "json", "--archived",
+           "--model", model, "--title", f"{plan['name']} {task['id']}"]
+    if args.session:
+        cmd += ["--session", args.session]
+    cmd.append(prompt)
+    # opencode takes its project directory from $PWD, not the process cwd.
+    env = dict(os.environ, OPENCODE_CONFIG=OPENCODE_CONFIG, OPENCODE_DISABLE_AUTOUPDATE="1", PWD=wt)
+    others_before = other_checkouts(wt)
+    transcript = os.path.join(rdir, "transcript.jsonl")
+    t0 = time.time()
+    timed_out = False
+    with open(transcript, "w") as out, open(os.path.join(rdir, "stderr.log"), "w") as err:
+        p = subprocess.Popen(cmd, cwd=wt, stdout=out, stderr=err, stdin=subprocess.DEVNULL,
+                             env=env, start_new_session=True)
+        try:
+            code = p.wait(timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            os.killpg(p.pid, signal.SIGTERM)
+            try:
+                p.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+            code = 124
+    escaped = [p for p, state in other_checkouts(wt).items() if others_before.get(p) != state]
+    agent = parse_transcript(transcript)
+    agent.update({"exit": code, "seconds": round(time.time() - t0), "timed_out": timed_out})
+    with open(os.path.join(rdir, "report.md"), "w") as f:
+        f.write(agent["report"])
+    res["agent"] = {k: v for k, v in agent.items() if k != "report"}
+    res["worker_status"] = worker_status(agent["report"])
+    if timed_out:
+        res["status"] = "timeout"
+    elif code != 0 or (agent["errors"] and not agent["report"]):
+        res["status"] = "agent_error"
+    elif res["worker_status"] == "BLOCKED":
+        res["status"] = "blocked"
+    else:
+        res["status"] = "finished"
+    res["measure"] = measure(plan, task, wt, base, also, args.suite, rdir)
+    root = os.path.realpath(wt)
+    outside_paths = [p for p in agent["abs_paths"]
+                     if not (os.path.realpath(p) + "/").startswith(root + "/")]
+    res["agent"].pop("abs_paths", None)
+    if outside_paths:
+        res["measure"]["flags"].insert(0, "tool_paths_outside_worktree: " + ", ".join(outside_paths[:10]))
+    if escaped:
+        res["measure"]["flags"].insert(0, "ESCAPED: other checkouts changed during the run: " + ", ".join(escaped))
+    json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+    print(digest(res))
+
+
+def cmd_baseline(args):
+    plan = planlib.parse_plan(args.plan)
+    wt = os.path.abspath(args.worktree)
+    rdir = run_dir(wt, plan["name"], "baseline")
+    results = run_verify(suite_items(plan), wt, os.path.join(rdir, "verify"), "suite")
+    json.dump({r["cmd"]: r["exit"] for r in results}, open(baseline_path(wt, plan["name"]), "w"), indent=2)
+    for r in results:
+        print(f"{'pass' if r['exit'] == 0 else 'FAIL'}  {r['cmd']}  (exit {r['exit']}, {r['seconds']}s)")
+        if r["exit"] != 0:
+            print("\n".join("      | " + l for l in r["tail"].splitlines()))
+    print(f"baseline: {baseline_path(wt, plan['name'])}")
+
+
+def cmd_doctor(args):
+    ok = True
+
+    def report(good, msg):
+        nonlocal ok
+        ok &= good
+        print(f"{'ok  ' if good else 'FAIL'} {msg}")
+
+    oc = shutil.which("opencode")
+    report(bool(oc), f"opencode on PATH: {oc}")
+    report(bool(shutil.which("git")), "git on PATH")
+    report(sys.version_info >= (3, 8), f"python {sys.version.split()[0]}")
+    report(os.path.isfile(OPENCODE_CONFIG), f"worker config: {OPENCODE_CONFIG}")
+    if not oc:
+        sys.exit(1)
+    ver = subprocess.run(["opencode", "--version"], capture_output=True, text=True).stdout.strip()
+    print(f"     opencode {ver}")
+    model = args.model or DEFAULT_MODEL
+    models = subprocess.run(["opencode", "models"], capture_output=True, text=True).stdout.split()
+    report(model in models, f"model {model} available"
+           + ("" if model in models else f" (deepseek models: {[m for m in models if 'deepseek' in m]})"))
+
+    tmp = tempfile.mkdtemp(prefix="execute-plan-doctor-")
+    try:
+        subprocess.run(["git", "init", "-q", tmp], check=True)
+        env = dict(os.environ, OPENCODE_CONFIG=OPENCODE_CONFIG, OPENCODE_DISABLE_AUTOUPDATE="1", PWD=tmp)
+        r = subprocess.run(["opencode", "debug", "agents", "--standalone"], cwd=tmp, env=env,
+                           capture_output=True, text=True, timeout=120)
+        perms = []
+        try:
+            for a in json.loads(r.stdout):
+                if a.get("id") == "build":
+                    perms = [(p["action"], p["resource"], p["effect"]) for p in a["permissions"]]
+        except (json.JSONDecodeError, KeyError):
+            pass
+        report(("external_directory", "*", "deny") in perms and ("shell", "git push*", "deny") in perms,
+               "worker deny rules load (external_directory, git push)")
+        if args.live:
+            subprocess.run(["git", "-C", tmp, "commit", "-q", "--allow-empty", "-m", "init"], check=True)
+            t0 = time.time()
+            r = subprocess.run(["opencode", "run", "--standalone", "--auto", "--format", "json",
+                                "--archived", "--model", model,
+                                "Create a file named ok.txt containing the single word ok. Reply DONE."],
+                               cwd=tmp, env=env, capture_output=True, text=True, timeout=300)
+            good = os.path.isfile(os.path.join(tmp, "ok.txt"))
+            report(good, f"live run with {model} wrote a file ({round(time.time() - t0)}s, exit {r.returncode})")
+            if not good:
+                print(tail(r.stderr or r.stdout, 10))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    sys.exit(0 if ok else 1)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    d = sub.add_parser("doctor")
+    d.add_argument("--model")
+    d.add_argument("--live", action="store_true")
+
+    def common(p):
+        p.add_argument("--plan", required=True)
+        p.add_argument("--task", required=True)
+        p.add_argument("--worktree", required=True)
+        p.add_argument("--base")
+        p.add_argument("--also")
+        p.add_argument("--suite", action="store_true")
+        p.add_argument("--run-id")
+
+    r = sub.add_parser("run")
+    common(r)
+    r.add_argument("--model")
+    r.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    r.add_argument("--notes")
+    r.add_argument("--message")
+    r.add_argument("--session")
+    g = r.add_mutually_exclusive_group()
+    g.add_argument("--setup")
+    g.add_argument("--no-setup", action="store_true")
+
+    c = sub.add_parser("check")
+    common(c)
+
+    b = sub.add_parser("baseline")
+    b.add_argument("--plan", required=True)
+    b.add_argument("--worktree", required=True)
+
+    args = ap.parse_args()
+    {"doctor": cmd_doctor, "run": cmd_run, "check": cmd_check, "baseline": cmd_baseline}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "autoupdate": false,
+  "share": "disabled",
+  "permission": {
+    "external_directory": "deny",
+    "webfetch": "deny",
+    "websearch": "deny",
+    "question": "deny",
+    "read": {
+      "*": "allow",
+      "*.env": "deny",
+      "*.env.*": "deny",
+      "*.env.example": "allow"
+    },
+    "bash": {
+      "*": "allow",
+      "sudo *": "deny",
+      "git push*": "deny",
+      "git pull*": "deny",
+      "git fetch*": "deny",
+      "git rebase*": "deny",
+      "git merge*": "deny",
+      "git reset*": "deny",
+      "git checkout*": "deny",
+      "git switch*": "deny",
+      "git branch*": "deny",
+      "git worktree*": "deny",
+      "git stash*": "deny",
+      "git commit --amend*": "deny",
+      "git config*": "deny",
+      "*.ssh*": "deny",
+      "*.config/sovrin*": "deny",
+      "*.config/agents*": "deny",
+      "*.config/opencode*": "deny",
+      "env": "deny",
+      "printenv*": "deny"
+    }
+  }
+}

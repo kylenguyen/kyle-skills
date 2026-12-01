@@ -1,0 +1,151 @@
+---
+name: execute-plan
+description: Execute an implementation plan written by build-plan (`docs/<plan-name>/plan.md` plus `execution.md`). Claude Code orchestrates; each task marked `worker` runs in a fresh opencode agent on DeepSeek Flash (`opencode-go/deepseek-v4.1-flash` by default), one agent per task, in its own git worktree, with a brief built from the plan (shared context, the task section verbatim, its read_first docs inlined). A wrapper runs each task's verify commands and guard checks on the diff itself, so review trusts measured results, not the worker's report. Accepted tasks land as one commit each on `feature/<plan-name>`, re-tested after every rebase, then the plan's end-to-end checks run. Use when the user says "execute the plan", "run docs/x/plan.md", "implement the plan", "start the workers on the plan", "resume the plan" or "execute-plan", even without naming the skill. Not for writing or revising plans (use build-plan), and never merges the feature branch into the base branch or pushes unless the user asks.
+---
+
+# Execute plan
+
+Run a build-plan plan to the end: every task implemented, tested, reviewed and committed on the feature branch, then the end-to-end checks. You orchestrate; cheap workers write the code.
+
+| Role | Who | Sees |
+|---|---|---|
+| Orchestrator | You (Claude Code) | The whole plan folder, every digest and diff, the integration worktree |
+| Worker | `opencode run` on DeepSeek Flash, one fresh session per task, in the task's own worktree | Its brief only: the worker brief rules, Shared context, its task section, its `read_first` docs. Plus whatever it reads in its worktree |
+
+The worker is fast and literal, and it reports success it hasn't checked. So you never take its report as evidence: `scripts/worker.py` re-runs the task's verify commands and checks the diff after the worker stops, and you read that digest first.
+
+## Inputs and defaults
+
+| Input | Default | Changed by |
+|---|---|---|
+| Plan | `docs/<plan-name>/plan.md`, the one the user names or the only plan in `docs/` | User names one |
+| Worker model | `opencode-go/deepseek-v4.1-flash` (the plan's `Worker model` line if it holds a full `provider/model` id) | "use model X"; `--model` per run. `deepseek/deepseek-flash` uses the direct DeepSeek API instead |
+| Escalation model | `opencode-go/deepseek-v4-pro` | User names one |
+| Max parallel workers | The number `execution.md` gives, else 3 | User names a number |
+| Worker timeout | 1800 s per run | `--timeout` |
+| Fix-up rounds per task | 2 | User names a number |
+| Branches, worktree root, review and integration steps | As `execution.md` sets them | |
+
+`execution.md` is the plan's own runbook and wins on plan-specific values (branch names, worktree root, max parallel, extra steps). This skill replaces its "start a fresh agent on the worker model" step with `worker.py` and adds the measured checks.
+
+## Tools
+
+Call both by absolute path: `<this skill's directory>/scripts/...`. Below they're `plan.py` and `worker.py`.
+
+| Command | Use |
+|---|---|
+| `plan.py status <plan.md>` | Done, ready and waiting tasks, from the `Plan: <name>` commits on the feature branch |
+| `plan.py info <plan.md> [Tn]` | Parsed plan or task as JSON: files, verify commands, test names, commands |
+| `plan.py brief <plan.md> Tn [--notes F] [--out F]` | The exact brief a worker gets. Read it once per task before launch |
+| `worker.py doctor [--live]` | Preflight: opencode, model available, worker deny rules load; `--live` also runs a 1-file smoke task |
+| `worker.py baseline --plan P --worktree W` | Record typecheck, lint and whole-suite exit codes on the feature branch before any task |
+| `worker.py run --plan P --task Tn --worktree W [--notes F] [--also T1,T2] [--suite]` | Install, run the worker, then measure. Prints a digest |
+| `worker.py run ... --session S --message F --run-id <id>` | Fix-up round in the same opencode session |
+| `worker.py check --plan P --task Tn --worktree W [--also ...] [--suite]` | Measure without a worker: after your own edits, after a rebase, for `opus` tasks |
+
+`run` takes minutes. Start it with the Bash tool's `run_in_background` and a timeout of at least 3600000 ms, and read its output when notified. It ends with a digest:
+
+```
+T3 status=finished worker=DONE verify=pass (3/3) flags=1 commits=1 diff=+120/-8 in 4 files tokens=22967in/2982out cost=$0.0 time=78s session=ses_...
+  flag: test_names_not_in_diff: "rejects empty input"
+  pass  [T3] pnpm vitest run src/export/csv.test.ts  (exit 0, 2.1s)
+  results: <repo>/.git/execute-plan/<plan>/<run-id>
+```
+
+Results live in the repo's git common dir, `.git/execute-plan/<plan-name>/<run-id>/`, so they're never tracked and every worktree shares them: `prompt.md` (what the worker got), `report.md` (what it said), `result.json` (what was measured), `verify/*.log`, `transcript.jsonl`, `setup.log`. Run ids: `<plan>-t3`, `<plan>-t3-fix1`, `<plan>-t3-conflict1`.
+
+## Stage 1: Preflight
+
+1. `worker.py doctor`. On FAIL, stop and tell the user what to fix (install opencode, `opencode auth login`, pick a listed model). Run `--live` on the first use on a host.
+2. If the build-plan skill sits next to this one, run its checker and stop on errors: `bash <skills dir>/build-plan/scripts/check-plan.sh docs/<plan-name>/plan.md`.
+3. The plan folder must be committed on the base branch and the working tree clean, because task worktrees start from the branch. If not, ask the user to commit or stash.
+4. Read `plan.md` and `execution.md` in full. Note the waves, which tasks are `opus`, and the Gotchas (tests that already fail).
+
+## Stage 2: Set up
+
+1. Create the feature branch and integration worktree as `execution.md` section 1 says, unless they exist (a resume).
+2. `plan.py status docs/<plan-name>/plan.md`. On a resume, also read `state.json` (below) and list leftover task worktrees with `git worktree list`; a task with a worktree but no merged commit restarts from review (Stage 4) if its last `result.json` exists, else from launch.
+3. In the integration worktree, run the Shared context install command, then `worker.py baseline`. A command failing here that Gotchas doesn't list means the plan is stale: stop and tell the user.
+4. Create `.git/execute-plan/<plan-name>/state.json` if missing:
+
+   ```json
+   {"plan": "docs/<plan-name>/plan.md", "branch": "feature/<plan-name>", "integration_worktree": "<path>",
+    "tasks": {"T1": {"status": "pending | running | review | fixup | integrating | merged | blocked",
+                     "runs": ["<plan>-t1"], "session": "ses_...", "fixup_rounds": 0,
+                     "model": "opencode-go/deepseek-v4.1-flash", "commit": null, "notes": ""}}}
+   ```
+
+   Update it after every launch, review decision and merge. Git (`plan.py status`) is the truth for what's merged; the state file holds sessions, rounds and notes.
+
+## Stage 3: Launch
+
+A task is ready when every `depends_on` task is merged. Launch ready tasks in task-id order, up to max parallel at once, and launch the next as soon as a slot frees up.
+
+For each ready task:
+
+1. Create its worktree from the current feature tip, as `execution.md` section 2 says.
+2. Check its context is still true. For every merged upstream task it depends on, compare what landed with what the plan promised: the upstream report's DEVIATIONS line, and the diff for any interface the task's `context` quotes. If anything differs (a renamed function, a changed signature, an extra parameter), write the corrected facts to `.git/execute-plan/<plan-name>/notes-t<n>.md` as code and exact names, and pass `--notes`. Never send a worker a brief you know is wrong.
+3. `plan.py brief ... --notes ...` and read it once: placeholders filled, `read_first` inlined, nothing that only makes sense with this conversation. Fix the plan, not the brief, if the task section itself is wrong (commit it on the feature branch as `update <plan-name> plan`).
+4. Launch in the background:
+
+   ```bash
+   worker.py run --plan <abs plan.md> --task T3 --worktree <task worktree> [--notes <file>]
+   ```
+
+   The wrapper runs the install command first; a `status=setup_error` digest is an environment problem, not the worker's.
+5. `executor: opus` tasks: implement them yourself in their worktree from the same brief, while workers run, then `worker.py check` and review them like any task.
+
+What the worker gets, so you don't add it again: the brief template from `execution.md` section 6 (falls back to `prompts/worker-brief.md`), Shared context verbatim, the task section verbatim, your notes under "Changes from upstream tasks", and every `read_first` file or `#heading` section inlined. opencode also loads the repo's `AGENTS.md` on its own, but not `CLAUDE.md`: a rule that lives only in `CLAUDE.md` reaches the worker only if Shared context carries it. The worker runs with `config/opencode-worker.json`: no web access, no questions, no reading outside its worktree, no `.env` files, and no git commands that move branches or push.
+
+## Stage 4: Review
+
+Read `references/review.md` before the first review. Read in this order and stop once the decision is clear: the digest, then `report.md`, then the diff (`git -C <task worktree> diff <start>..HEAD`, `start` is in `result.json`). Never read the transcript, except its last 50 lines when the status is `agent_error` or `timeout` and the diff is empty.
+
+| Digest | Action |
+|---|---|
+| `verify=pass`, no flags, diff reads right against `acceptance` and `test_cases` | Integrate (Stage 5) |
+| `verify=check` | Open each listed `verify/*.log` and compare it with the `expect:`; treat a real mismatch as a failure |
+| Verify fails, flags, or the diff misses a test case or an acceptance point | Fix-up round (below) |
+| `ESCAPED` or `tool_paths_outside_worktree` with edits outside | Stop. A worker changed another checkout: inspect it with `git -C <path> status` and `log`, tell the user, and don't launch more workers until it's understood |
+| `status=blocked` | Read its reason. The plan is wrong: fix the task in `plan.md`, commit it on the feature branch, delete the task worktree and branch, relaunch |
+| `setup_error`, or `agent_error` with an API or auth message | Not the worker's fault: fix the environment (`worker.py doctor`), relaunch; it doesn't count as a round |
+| `timeout` | Relaunch once with the same brief; the second time, split the task in the plan or take it over |
+
+Fix-up rounds continue the task's opencode session, so the worker keeps its context and the round costs little:
+
+1. Fill `prompts/fixup.md` into `.git/execute-plan/<plan-name>/fix-t<n>-<k>.md`: each defect as `path:line: what is wrong, what correct looks like`, and the failing output tail from the digest.
+2. `worker.py run --plan ... --task Tn --worktree ... --session <session from result.json> --message <file> --run-id <plan>-t<n>-fix<k>`. Round 2 adds `--model <escalation model>`.
+3. Review again from the new digest. After 2 rounds, or when the remaining fix is a few lines, fix it yourself in the task worktree and `worker.py check`.
+
+## Stage 5: Integrate
+
+Follow `execution.md` section 4, one task at a time, smallest diff first among those accepted. With this skill:
+
+- A conflict too big to resolve yourself goes to a fresh worker: start the rebase so the markers are present, fill the conflict brief from `execution.md` section 7 into a file, and `worker.py run --task Tn --also <other task ids> --message <file> --no-setup --run-id <plan>-t<n>-conflict1`. Review its digest as in Stage 4.
+- After the rebase and the squash to one commit, re-test with the wrapper, not by hand:
+
+  ```bash
+  worker.py check --plan <plan.md> --task Tn --worktree <task worktree> --also <every merged task id> --suite
+  ```
+
+  It runs this task's verify commands, every merged task's, and the typecheck, lint and whole suite, and marks failures that also failed at baseline as `fail-at-baseline`. Any other failure: fix it on the task branch before the fast-forward.
+- After the fast-forward, `git worktree remove --force <task worktree>` is safe once `git branch --merged feature/<plan-name>` lists the task branch; the force only drops untracked build artifacts.
+- Set the task `merged` in `state.json` with its commit, and launch whatever just became ready.
+
+## Stage 6: Finish
+
+1. Run every step of the plan's End-to-end verification in the integration worktree, yourself. Compare each output with its `expect:`. A failure gets a new task appended to `plan.md` (build-plan's update rules: next free id, committed as `update <plan-name> plan`), run through Stages 3 to 5. Never amend a merged task commit.
+2. `plan.py status` must show every task done, and `git log --format=%s <base>..feature/<plan-name>` one `T<n>: <title>` line per task plus any plan updates.
+3. Write `templates/report.md` to `.git/execute-plan/<plan-name>/report.md` and give the user its summary in chat: the task table, the E2E results step by step, manual checks still to do, and the branch and integration worktree, ready for review.
+4. Don't merge into the base branch, push or open a PR unless the user asks. Leave the integration worktree in place for them.
+
+## Safety
+
+- The worker's deny rules are guardrails, not a sandbox: its shell runs as you, with your network. Don't run plans in a repo with secrets in tracked files, and never put secrets, credentials or customer data in a brief or notes file.
+- opencode takes its project directory from `$PWD`, not the process's working directory; `worker.py` sets it. Never launch `opencode run` for a task any other way.
+- Never run a worker in the integration worktree or the user's checkout; `worker.py` refuses a worktree on the feature or base branch.
+- Follow the repo's AGENTS.md or CLAUDE.md where they are stricter than this skill (worktree location, commit rules, who may push).
+
+## What this skill can and cannot conclude
+
+A passing digest shows the task's own verify commands passed in its worktree after the worker stopped, and the guard flags found no edits outside its files, no removed assertions, skip markers or stubs, and every named test somewhere in the diff. It doesn't show the tests are good: that's your diff review. The suite run after each rebase shows merged tasks still pass together. The E2E checks show the feature works as the plan defined it; anything the plan didn't specify is untested, and manual checks stay unverified until someone runs them. Token counts come from opencode's own reports; cost reads $0 on subscription providers.
