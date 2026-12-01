@@ -38,14 +38,14 @@ Users install a skill by symlinking or copying `skills/<skill-name>/` into `~/.c
 ### Scripts (`scripts/`)
 
 - Scripts that run on the user's machine must work in bash 3.2 (the macOS default): no associative arrays, `mapfile` or `${x,,}`.
-- Test scripts against a toy repo before committing; there is no test suite to catch regressions. `delegate-to-subagent` has a `fake` adapter for this.
+- Test scripts against a toy repo before committing; there is no test suite to catch regressions.
 
 ### Cross-file consistency
 
 Skills here are tightly cross-referenced. Stage numbers, file paths, criterion numbers (#1 to #10), depth counts and knockout rules appear in SKILL.md, prompts, references and templates. When you change one, grep the skill folder and update every occurrence:
 
 ```bash
-grep -rn "probes/" skills/ai-opportunity-scout/
+grep -rn "{WORKER_MODEL}" skills/build-plan/
 ```
 
 ## Writing style
@@ -57,7 +57,7 @@ grep -rn "probes/" skills/ai-opportunity-scout/
 
 ## Data handling and safety
 
-These skills are used inside FairPrice Group and drive sub-agents that search the public web.
+These skills are used inside FairPrice Group and drive sub-agents that read repo content and write code or plans.
 
 - Never add real customer data, PII, internal system names, credentials, API keys or unpublished financials to any file, example or test fixture. Use synthetic or public examples.
 - Any skill that searches must tell its agents to put only generic, public framing into queries.
@@ -73,6 +73,6 @@ These skills are used inside FairPrice Group and drive sub-agents that search th
 
 ## Commits
 
-- Short, lowercase, imperative subject lines, for example `add AI opportunity scout skill` or `tighten gate 2 knockout rules`.
+- Short, lowercase, imperative subject lines, for example `add build-plan skill` or `tighten gate 2 knockout rules`.
 - One skill per commit where practical.
-- Do not commit run outputs (`opportunity-scout-runs/`, `.subagent-runs/`, `.tighten-docs/`) or other generated artefacts.
+- Do not commit run outputs (`.tighten-docs/`) or other generated artefacts.
