@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# Lint a build-plan plan.md: required task fields, unique ids, dependency graph,
+# overview table, executor values, file lists. Prints the parallel waves.
+#
+# Usage: check-plan.sh <path/to/plan.md> [--table]
+#   --table  print the Task overview table rows instead of the report
+#
+# Exit codes: 0 no errors (warnings allowed), 1 errors found, 2 bad usage.
+# Works with bash 3.2 and POSIX awk (macOS defaults).
+
+set -eu
+
+if [ $# -lt 1 ] || [ ! -f "$1" ]; then
+  echo "usage: check-plan.sh <plan.md> [--table]" >&2
+  exit 2
+fi
+plan=$1
+mode=${2:-report}
+[ "$mode" = "--table" ] && mode=table
+
+plan_dir=$(cd "$(dirname "$plan")" && pwd)
+root=$(cd "$plan_dir" && git rev-parse --show-toplevel 2>/dev/null || echo "$plan_dir")
+
+prog='
+function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+function err(m) { errors[++ne] = m }
+function warn(m) { warnings[++nw] = m }
+
+BEGIN {
+  nreq = split("depends_on executor files context steps test_cases acceptance verify out_of_scope", req, " ")
+  nt = 0; ne = 0; nw = 0; cur = ""; section = ""
+}
+
+/^## / {
+  section = trim(substr($0, 4)); cur = ""; next
+}
+
+/^### / {
+  cur = ""
+  if (section != "Tasks") next
+  h = substr($0, 5)
+  if (h !~ /^T[0-9]+: ./) { err("task heading not in form \"### T<n>: <title>\": " $0); next }
+  id = substr(h, 1, index(h, ":") - 1)
+  title = trim(substr(h, index(h, ":") + 1))
+  if (id in seen) { err(id ": duplicate task id"); next }
+  seen[id] = 1; order[++nt] = id; titles[id] = title; cur = id
+  if (length(title) > 60) warn(id ": title over 60 characters (it becomes the commit subject)")
+  next
+}
+
+/^\| *T[0-9]+ *\|/ {
+  if (section == "Task overview") {
+    split($0, cells, "|"); tid = trim(cells[2]); intable[tid] = 1; tablecount++
+  }
+  next
+}
+
+cur != "" && /^- [a-z_]+:/ {
+  f = substr($0, 3, index($0, ":") - 3)
+  v = trim(substr($0, index($0, ":") + 1))
+  has[cur, f] = 1
+  if (f == "depends_on") deps[cur] = v
+  else if (f == "executor") execs[cur] = v
+  else if (f == "files") filesv[cur] = v
+  else if (v != "") body[cur, f] = 1
+  next
+}
+
+cur != "" && /^[ \t]+[^ \t]/ {
+  if (f != "") body[cur, f] = 1
+  next
+}
+
+END {
+  if (nt == 0) err("no task sections found under \"## Tasks\" (headings must be \"### T<n>: <title>\")")
+
+  for (i = 1; i <= nt; i++) {
+    id = order[i]
+    for (r = 1; r <= nreq; r++) {
+      fld = req[r]
+      if (!((id, fld) in has)) err(id ": missing field \"" fld "\"")
+      else if (fld != "depends_on" && fld != "executor" && fld != "files" && !((id, fld) in body))
+        err(id ": field \"" fld "\" is empty")
+    }
+
+    e = execs[id]
+    if ((id, "executor") in has && e != "worker" && e != "opus")
+      err(id ": executor must be \"worker\" or \"opus\", got \"" e "\"")
+
+    d = deps[id]
+    if ((id, "depends_on") in has && d !~ /^\[[^]]*\]$/)
+      err(id ": depends_on must look like [] or [T1, T2], got \"" d "\"")
+    gsub(/[][ ]/, "", d)
+    ndep[id] = (d == "") ? 0 : split(d, tmp, ",")
+    for (k = 1; k <= ndep[id]; k++) {
+      dep[id, k] = tmp[k]
+      if (tmp[k] == id) err(id ": depends on itself")
+      else if (!(tmp[k] in seen)) err(id ": depends on unknown task " tmp[k])
+    }
+
+    v = filesv[id]; nf = 0
+    while (match(v, /`[^`]+`/)) {
+      p = substr(v, RSTART + 1, RLENGTH - 2)
+      rest = substr(v, RSTART + RLENGTH)
+      isnew = (rest ~ /^[ \t]*\(new\)/) ? 1 : 0
+      nf++
+      fpath[id, nf] = p; fnew[id, nf] = isnew
+      if (isnew) created[p] = 1
+      v = rest
+    }
+    nfiles[id] = nf
+    if ((id, "files") in has && nf == 0)
+      err(id ": files lists no backticked paths (one line: `a`, `b` (new))")
+    if (nf > 5) warn(id ": lists " nf " files; tasks over about 5 files should be split")
+
+    if (tablecount > 0 && !(id in intable)) err(id ": missing from the Task overview table")
+  }
+  for (t in intable) if (!(t in seen)) err("Task overview lists " t " but there is no section for it")
+  if (tablecount == 0 && mode != "table") warn("Task overview table is empty; paste the --table output into it")
+
+  # Files that do not exist yet and that no task creates.
+  for (i = 1; i <= nt; i++) {
+    id = order[i]
+    for (k = 1; k <= nfiles[id]; k++) {
+      p = fpath[id, k]
+      if (fnew[id, k] || (p in created) || p ~ /[*?]/) continue
+      gsub(/"/, "", p)
+      if (system("test -e \"" root "/" p "\"") != 0)
+        warn(id ": " p " does not exist and no task marks it (new)")
+    }
+  }
+
+  # Waves: wave = 1 + max(wave of dependencies). Unresolved after nt passes means a cycle.
+  for (pass = 1; pass <= nt + 1; pass++) {
+    changed = 0
+    for (i = 1; i <= nt; i++) {
+      id = order[i]
+      if (id in wave) continue
+      w = 1; ok = 1
+      for (k = 1; k <= ndep[id]; k++) {
+        x = dep[id, k]
+        if (!(x in seen) || x == id) continue
+        if (!(x in wave)) { ok = 0; break }
+        if (wave[x] + 1 > w) w = wave[x] + 1
+      }
+      if (ok) { wave[id] = w; changed = 1; if (w > maxw) maxw = w }
+    }
+    if (!changed) break
+  }
+  cyc = ""
+  for (i = 1; i <= nt; i++) if (!(order[i] in wave)) cyc = cyc " " order[i]
+  if (cyc != "") err("dependency cycle among:" cyc)
+
+  # A dependency listed later than the task breaks the "T-numbers are a valid order" rule.
+  for (i = 1; i <= nt; i++) {
+    id = order[i]
+    for (k = 1; k <= ndep[id]; k++) {
+      x = dep[id, k]
+      for (j = i + 1; j <= nt; j++) if (order[j] == x) warn(id ": depends on " x ", which is listed after it")
+    }
+  }
+
+  if (mode == "table") {
+    print "| Task | Title | Depends on | Wave | Executor |"
+    print "|---|---|---|---|---|"
+    for (i = 1; i <= nt; i++) {
+      id = order[i]; d = deps[id]; gsub(/[][]/, "", d); d = trim(d); if (d == "") d = "-"
+      print "| " id " | " titles[id] " | " d " | " ((id in wave) ? wave[id] : "?") " | " execs[id] " |"
+    }
+    exit (ne > 0) ? 1 : 0
+  }
+
+  print "Tasks: " nt
+  for (w = 1; w <= maxw; w++) {
+    line = ""
+    for (i = 1; i <= nt; i++) if (wave[order[i]] == w) line = line " " order[i]
+    print "Wave " w ":" line
+  }
+  for (i = 1; i <= nw; i++) print "WARN  " warnings[i]
+  for (i = 1; i <= ne; i++) print "ERROR " errors[i]
+  print (ne > 0) ? "FAIL: " ne " error(s), " nw " warning(s)" : "OK: 0 errors, " nw " warning(s)"
+  exit (ne > 0) ? 1 : 0
+}
+'
+
+awk -v root="$root" -v mode="$mode" "$prog" "$plan"

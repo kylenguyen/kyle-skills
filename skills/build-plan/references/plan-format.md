@@ -1,0 +1,90 @@
+# Plan format
+
+`plan.md` follows `templates/plan.md`. The checker (`scripts/check-plan.sh`) parses it, so keep the structure exact: section headings as in the template, one `### T<n>: <title>` heading per task, and each task field as a top-level bullet `- <field>:` starting in column 0.
+
+## Sections
+
+| Section | Contents | Why |
+|---|---|---|
+| Header lines | Plan name, base branch, feature branch, worker model | The orchestrator reads these to set up the run |
+| Goal | 2 to 5 lines: what the feature does, as observable outcomes | Gives every worker the purpose behind its task |
+| Scope | In scope and out of scope, as bullets | Stops workers adding nearby features |
+| Constraints and assumptions | Defaults chosen for open questions, compatibility rules, performance limits | The user corrects these on review; workers obey them |
+| Shared context | Stack and versions, commands, conventions, gotchas, supporting docs index | Pasted into every brief; the worker has nothing else in common |
+| Task overview | Table from `check-plan.sh --table` | The orchestrator's map of dependencies and waves |
+| Tasks | One section per task | Pasted into that task's brief |
+| End-to-end verification | Checks run once every task is merged | Proves the feature, not just the parts |
+
+## Shared context
+
+Everything every task needs, nothing only one task needs (that goes in the task).
+
+| Item | Example |
+|---|---|
+| Stack and versions | `Node 20, TypeScript 5.4, Fastify 4.26, Prisma 5.12, Vitest 1.6` |
+| Commands | Install, build, typecheck, lint, test (whole suite and one file). Only commands seen to work |
+| Conventions | Error handling, naming, file layout, test style, each with one example file:line |
+| Gotchas | Generated files not to edit, tests already failing on the base branch, slow suites, things that look wrong but are deliberate |
+| Supporting docs | One line per doc in the folder and when to read it |
+
+## Task fields
+
+| Field | Required | Rule |
+|---|---|---|
+| `### T<n>: <title>` | yes | Imperative title, under about 60 characters; becomes the commit subject `T<n>: <title>` |
+| `depends_on` | yes | `[]` or `[T1, T3]`. Only tasks whose output this task uses. No cycles |
+| `executor` | yes | `worker` (the cheap model) or `opus` |
+| `files` | yes | One line of backticked paths, comma separated. Add ` (new)` after a path the task creates. Globs allowed. Every file the task may change, tests included; the orchestrator rejects diffs outside it |
+| `read_first` | no | Supporting docs or sections the worker must read, as paths (`docs/<plan>/interfaces.md#orders`). Keep it short; each costs worker context |
+| `context` | yes | Interfaces consumed and produced, written as code; existing code to change or copy, with file:line; constants, names and messages to use verbatim |
+| `steps` | yes | Numbered. One action each, naming the file, function and behaviour |
+| `test_cases` | yes | The tests to add: name, setup or input, expected result. `none: <reason>` only when the task has no behaviour to test (pure config, a type-only change covered by typecheck) |
+| `acceptance` | yes | Observable outcomes the orchestrator checks against the diff and the command output |
+| `verify` | yes | Numbered exact commands, each with `expect:` and the output that proves success. Then any manual check, marked `Manual:` |
+| `out_of_scope` | yes | Nearby things not to touch, especially ones a worker might helpfully fix |
+
+## Rules
+
+1. **Self-contained.** The worker sees Shared context, its own task section and its `read_first` files. If it uses another task's output, write that interface into `context` exactly as the upstream task defines it.
+2. **Decided.** No step leaves a choice to the worker: names, file locations, error messages, status codes, library calls and test names are all fixed by the plan.
+3. **Small.** One concern, about 5 files or fewer, about 300 changed lines or fewer. Split anything bigger: interface first, then implementation, then callers. Cheap models degrade fast on large tasks.
+4. **Testable alone.** After its dependencies are merged, a task's verify commands pass with only its own changes added. They must not need running services, secrets or the internet unless the task says how to start them locally. Scope them to the task (`vitest run src/export`); the orchestrator runs the whole suite after each merge.
+5. **Named expectations.** Say which new tests must exist and pass, and quote the output that proves it. That stops a worker passing by writing no tests.
+6. **Overlap is allowed.** Tasks in the same wave may touch the same file; the orchestrator resolves conflicts at merge time. Accurate `files` lists let it predict them, so prefer splitting along file lines when the split is natural.
+7. **One commit per task.** Each task lands as exactly one commit, subject `T<n>: <title>`, with the trailer `Plan: <plan-name>`. Update mode finds done tasks by this trailer.
+8. **No doc-only tasks.** Code comments and docstrings belong to the task that writes the code.
+9. **No history.** Present tense, current design only. No "we decided", "originally", "changed from".
+
+## Example task
+
+```markdown
+### T3: Add CSV serialiser for order exports
+- depends_on: [T1]
+- executor: worker
+- files: `src/export/csv.ts` (new), `src/export/csv.test.ts` (new)
+- read_first: `docs/order-export/interfaces.md#exportrow`
+- context:
+  - T1 adds this type in `src/export/types.ts`; import it, don't redefine it:
+    ```ts
+    export interface ExportRow { orderId: string; placedAt: Date; totalCents: number; status: "paid" | "refunded" }
+    ```
+  - Follow the pure-function style of `src/report/format.ts:12-40` (no classes, named exports).
+  - Column order and headers, verbatim: `order_id,placed_at,total,status`.
+- steps:
+  1. Create `src/export/csv.ts` exporting `toCsv(rows: ExportRow[]): string`.
+  2. Write the header line, then one line per row, joined with `\n`, with a trailing `\n`.
+  3. Format `placedAt` with `toISOString()` and `total` as `totalCents / 100` with exactly 2 decimals (`(1999/100).toFixed(2)` gives `19.99`).
+  4. Quote a field with double quotes only if it contains `,`, `"` or a newline; double any `"` inside it.
+- test_cases:
+  - "writes header only for empty input": `[]` gives `"order_id,placed_at,total,status\n"`.
+  - "formats one row": orderId `A1`, placedAt `2026-01-02T03:04:05.000Z`, totalCents `1999`, status `paid` gives line `A1,2026-01-02T03:04:05.000Z,19.99,paid`.
+  - "quotes fields with commas": orderId `A,1` gives `"A,1"`.
+  - "escapes quotes": orderId `A"1` gives `"A""1"`.
+- acceptance:
+  - `toCsv` is exported from `src/export/csv.ts` with the signature above.
+  - The four test cases exist and pass; no other file changed.
+- verify:
+  1. `pnpm tsc --noEmit` → expect: exit 0, no output.
+  2. `pnpm vitest run src/export/csv.test.ts` → expect: exit 0, `4 passed`, with the four test names above.
+- out_of_scope: the HTTP route (T4), streaming large exports, `src/report/`.
+```
