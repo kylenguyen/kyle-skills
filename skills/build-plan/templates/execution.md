@@ -1,6 +1,6 @@
 # {Feature name}: execution runbook
 
-For the orchestrator (Claude Code on Opus). Tasks marked `worker` are implemented by fresh agents on `{worker-model}`, one per task; tasks marked `opus` you implement yourself the same way. The plan is [plan.md](plan.md).
+For the orchestrator (Claude Code on Opus). Tasks marked `worker` are implemented by fresh agents on `{worker-model}` (or the task's `model:`), one per task; tasks marked `opus` you implement yourself the same way. A task's `gate:` is yours to run after its diff is accepted and before it lands. The plan is [plan.md](plan.md).
 
 Placeholders in `<<double angle brackets>>` are filled at run time, once per task.
 
@@ -50,7 +50,7 @@ In the task worktree:
 
 | Finding | Action |
 |---|---|
-| All pass | Integrate (section 4) |
+| All pass | Run the task's `gate:` commands and manual steps, if it has any, in the task worktree; then integrate (section 4) |
 | Specific defects | Send the same agent, or a fresh one with the brief plus a defect list (`path:line: what is wrong, what correct looks like`, failing output), to fix them on the same branch. At most 2 rounds |
 | Rounds used up, or the fix is small | Fix it yourself on the task branch |
 | Worker reported BLOCKED, or the approach is wrong | The plan is at fault: fix the task section in `plan.md` (commit it on the feature branch as `update {plan-name} plan`), delete the task branch and worktree, rerun the task |

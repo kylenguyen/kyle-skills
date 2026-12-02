@@ -10,6 +10,7 @@ Usage:
                      [--run-id ID]
   worker.py baseline --plan P --worktree DIR
   worker.py review   --plan P --task Tn --worktree DIR [--model M] [--from-run ID] [--timeout SEC]
+  worker.py gate     --plan P --task Tn --worktree DIR [--timeout SEC]
   worker.py land     --plan P --task Tn --worktree DIR [--body FILE] [--trailer LINE]...
                      [--keep-conflict] [--accept-check] [--skip-gate] [--keep-worktree] [--no-setup]
 
@@ -27,6 +28,9 @@ review   first-pass review on DeepSeek Pro (read-only opencode session): gives i
          section, the latest run's digest and report, and the diff; prints its verdict (ACCEPT,
          FIXUP or ESCALATE), its defects, a filled fix-up draft for FIXUP, and why Opus must still
          read the diff, if it must.
+gate     runs the task's gate: commands (live runs, calibration, benchmarks) in DIR, each with a
+         per-command timeout, and lists its manual steps. The orchestrator judges the output;
+         land refuses a gated task until a gate run on the current HEAD has no failure.
 land     integrates an accepted task: rebases DIR onto the feature branch, squashes to one
          `Tn: <title>` commit with the Plan trailer, re-runs the install command, measures with
          every merged task's verify and the whole suite, fast-forwards the feature branch in its
@@ -90,9 +94,11 @@ def run_dir(wt, plan_name, run_id):
     return d
 
 
-def resolve_model(arg, plan):
+def resolve_model(arg, plan, task=None):
     if arg:
         return arg
+    if task and task.get("model") and "/" in task["model"]:
+        return task["model"]
     wm = plan.get("worker_model") or ""
     return wm if "/" in wm else DEFAULT_MODEL
 
@@ -431,7 +437,7 @@ def cmd_run(args):
         die("opencode not on PATH")
     rid = args.run_id or f"{plan['name']}-{task['id'].lower()}"
     rdir = run_dir(wt, plan["name"], rid)
-    model = resolve_model(args.model, plan)
+    model = resolve_model(args.model, plan, task)
     res = {"task": task["id"], "run_id": rid, "run_dir": rdir, "model": model, "worktree": wt}
 
     if args.message:
@@ -795,6 +801,39 @@ def cmd_review(args):
     print(f"  results: {rdir}")
 
 
+GATE_TIMEOUT = 3600
+
+
+def cmd_gate(args):
+    plan, task, wt, base, _ = load_task(args)
+    if not task["gate"]:
+        die(f"{task['id']} has no gate: field")
+    rid = f"{plan['name']}-{task['id'].lower()}-gate"
+    rdir = run_dir(wt, plan["name"], rid)
+    head = git(wt, "rev-parse", "HEAD").strip()
+    global CMD_TIMEOUT
+    CMD_TIMEOUT = args.timeout
+    items = [g for g in task["gate"] if not g["manual"]]
+    results = run_verify(items, wt, os.path.join(rdir, "verify"), "gate")
+    manual = [g["text"] for g in task["gate"] if g["manual"]]
+    overall = ("fail" if any(r["verdict"] == "fail" for r in results) else
+               "check" if any(r["verdict"] == "check" for r in results) else "pass" if results else "manual")
+    res = {"task": task["id"], "run_id": rid, "run_dir": rdir, "status": "gated", "head": head,
+           "gate": results, "manual": manual, "gate_overall": overall}
+    json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+    print(f"{task['id']} gate={overall} ({sum(r['verdict'] == 'pass' for r in results)}/{len(results)})"
+          f" manual={len(manual)} head={head[:12]}")
+    for r in results:
+        print(f"  {r['verdict']:<5} {r['cmd']}  (exit {r['exit']}, {r['seconds']}s)")
+        print(f"        expect: {r['expect']}")
+        print(f"        log: {r['log']}")
+        if r["verdict"] != "pass":
+            print("\n".join("        | " + l for l in r["tail"].splitlines()))
+    for m in manual:
+        print(f"  manual: {m}")
+    print(f"  results: {rdir}")
+
+
 def cmd_baseline(args):
     plan = planlib.parse_plan(args.plan)
     wt = os.path.abspath(args.worktree)
@@ -898,6 +937,10 @@ def main():
     v.add_argument("--timeout", type=int, default=REVIEW_TIMEOUT)
     v.add_argument("--from-run")
 
+    gp = sub.add_parser("gate")
+    common(gp)
+    gp.add_argument("--timeout", type=int, default=GATE_TIMEOUT)
+
     l = sub.add_parser("land")
     common(l)
     l.add_argument("--body")
@@ -914,7 +957,8 @@ def main():
 
     args = ap.parse_args()
     {"doctor": cmd_doctor, "run": cmd_run, "check": cmd_check, "baseline": cmd_baseline,
-     "land": cmd_land, "review": cmd_review}[args.cmd](args)
+     "land": cmd_land, "review": cmd_review,
+     "gate": cmd_gate}[args.cmd](args)
 
 
 if __name__ == "__main__":

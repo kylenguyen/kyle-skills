@@ -62,6 +62,8 @@ cur != "" && /^- [a-z_]+:/ {
   if (f == "depends_on") deps[cur] = v
   else if (f == "executor") execs[cur] = v
   else if (f == "files") filesv[cur] = v
+  else if (f == "review") reviews[cur] = v
+  else if (f == "model") models[cur] = v
   else if (v != "") body[cur, f] = 1
   next
 }
@@ -86,6 +88,15 @@ END {
     e = execs[id]
     if ((id, "executor") in has && e != "worker" && e != "opus")
       err(id ": executor must be \"worker\" or \"opus\", got \"" e "\"")
+
+    if ((id, "review") in has && reviews[id] != "opus")
+      err(id ": review must be \"opus\" (or leave the field out), got \"" reviews[id] "\"")
+    if ((id, "model") in has && models[id] !~ /^`?[^ \/`]+\/[^ `]+`?$/)
+      err(id ": model must be a full provider/model id, got \"" models[id] "\"")
+    if ((id, "gate") in has && !((id, "gate") in body))
+      err(id ": field \"gate\" is empty (leave it out if the task has no gate)")
+    if ((id, "gate") in has && e == "opus")
+      warn(id ": executor opus with a gate; a gate usually means the code itself can go to a worker")
 
     d = deps[id]
     if ((id, "depends_on") in has && d !~ /^\[[^]]*\]$/)

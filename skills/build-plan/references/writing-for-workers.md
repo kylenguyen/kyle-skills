@@ -36,7 +36,8 @@ Each task runs in a fresh agent on a cheap, fast model (DeepSeek 4.1 Flash by de
 | Steps span unrelated modules | Split by module |
 | Needs a design call the plan can't make now | `executor: opus`, or spike it yourself during planning and write down the result |
 | Under about 30 lines | `executor: opus`, or merge into a neighbouring task with the same files |
-| Touches auth, payments, secrets, crypto, permissions | `executor: opus` |
+| Touches auth, payments, secrets, crypto, permissions | `review: opus`; `executor: opus` only if the design itself is still open |
+| Needs a live service, real output to tune against, or a human to listen or look | `gate:` with that part; the worker writes the code and offline tests |
 
 ## Verify commands
 

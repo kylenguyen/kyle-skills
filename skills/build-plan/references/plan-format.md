@@ -33,7 +33,9 @@ Everything every task needs, nothing only one task needs (that goes in the task)
 |---|---|---|
 | `### T<n>: <title>` | yes | Imperative title, under about 60 characters; becomes the commit subject `T<n>: <title>` |
 | `depends_on` | yes | `[]` or `[T1, T3]`. Only tasks whose output this task uses. No cycles |
-| `executor` | yes | `worker` (the cheap model) or `opus` |
+| `executor` | yes | `worker` (the cheap model) or `opus`. Prefer `worker` plus a `gate:` (below): `opus` only when writing the code itself needs judgement the plan can't pre-make |
+| `model` | no | A full `provider/model` id to run this worker task on instead of the plan's worker model, for hard but fully specified code (`opencode-go/deepseek-v4-pro`) |
+| `review` | no | `opus`: the orchestrator reads the full diff itself, not just the DeepSeek reviewer's verdict. For auth, payments, data migrations, concurrency, or any task where a subtle bug is expensive |
 | `files` | yes | One line of backticked paths, comma separated. Add ` (new)` after a path the task creates. Globs allowed. Every file the task may change, tests included; the orchestrator rejects diffs outside it |
 | `read_first` | no | Supporting docs or sections the worker must read, as paths (`docs/<plan>/interfaces.md#orders`). Keep it short; each costs worker context |
 | `context` | yes | Interfaces consumed and produced, written as code; existing code to change or copy, with file:line; constants, names and messages to use verbatim |
@@ -41,6 +43,7 @@ Everything every task needs, nothing only one task needs (that goes in the task)
 | `test_cases` | yes | The tests to add: name, setup or input, expected result. `none: <reason>` only when the task has no behaviour to test (pure config, a type-only change covered by typecheck) |
 | `acceptance` | yes | Observable outcomes the orchestrator checks against the diff and the command output |
 | `verify` | yes | Numbered exact commands, each with `expect:` and the output that proves success. Then any manual check, marked `Manual:` |
+| `gate` | no | Checks only the orchestrator runs, after the diff is accepted and before it lands: live runs against real services, calibration, benchmarks, listening or looking at output. Numbered like `verify` (command, `expect:`), then `Manual:` steps. Left out of the worker's brief, so the worker's `verify` must still prove the code offline |
 | `out_of_scope` | yes | Nearby things not to touch, especially ones a worker might helpfully fix |
 
 ## Rules
@@ -54,6 +57,19 @@ Everything every task needs, nothing only one task needs (that goes in the task)
 7. **One commit per task.** Each task lands as exactly one commit, subject `T<n>: <title>`, with the trailer `Plan: <plan-name>`. Update mode finds done tasks by this trailer.
 8. **No doc-only tasks.** Code comments and docstrings belong to the task that writes the code.
 9. **No history.** Present tense, current design only. No "we decided", "originally", "changed from".
+
+## Gated tasks
+
+A task that needs Opus only for the part a worker can't do (call a live API, tune a constant against real output, judge audio or video) is a `worker` task with a `gate:`. The worker writes the code and offline tests; the gate holds the live part.
+
+```markdown
+- executor: worker
+- verify:
+  1. `uv run pytest tests/unit/tts -q` → expect: exit 0, `6 passed`
+- gate:
+  1. `uv run pytest tests/live/test_tts_live.py -q` → expect: exit 0, `2 passed`
+  2. Manual: play `out/sample.wav`; the voice is clear, no clipping, pauses at the commas.
+```
 
 ## Example task
 

@@ -45,6 +45,7 @@ Call both by absolute path: `<this skill's directory>/scripts/...`. Below they'r
 | `worker.py run ... --session S --message F --run-id <id>` | Fix-up round in the same opencode session |
 | `worker.py check --plan P --task Tn --worktree W [--also ...] [--suite]` | Measure without a worker: after your own edits, for `opus` tasks |
 | `worker.py review --plan P --task Tn --worktree W` | First-pass review of the latest run on DeepSeek Pro: verdict, defects, fix-up draft (Stage 4) |
+| `worker.py gate --plan P --task Tn --worktree W` | Run a gated task's `gate:` commands (live runs, calibration, benchmarks) and list its manual steps |
 | `worker.py land --plan P --task Tn --worktree W` | Integrate an accepted task: rebase, squash, re-test, fast-forward, clean up (Stage 5) |
 
 `run` takes minutes. Start it with the Bash tool's `run_in_background` and a timeout of at least 3600000 ms, and read its output when notified. It ends with a digest:
@@ -63,7 +64,7 @@ Results live in the repo's git common dir, `.git/execute-plan/<plan-name>/<run-i
 1. `worker.py doctor`. On FAIL, stop and tell the user what to fix (install opencode, `opencode auth login`, pick a listed model). Run `--live` on the first use on a host.
 2. If the build-plan skill sits next to this one, run its checker and stop on errors: `bash <skills dir>/build-plan/scripts/check-plan.sh docs/<plan-name>/plan.md`.
 3. The plan folder must be committed on the base branch and the working tree clean, because task worktrees start from the branch. If not, ask the user to commit or stash.
-4. Read `plan.md` and `execution.md` in full. Note the waves, which tasks are `opus`, and the Gotchas (tests that already fail).
+4. Read `plan.md` and `execution.md` in full. Note the waves, which tasks are `opus`, gated or `review: opus`, and the Gotchas (tests that already fail).
 
 ## Stage 2: Set up
 
@@ -97,7 +98,7 @@ For each ready task:
    ```
 
    The wrapper runs the install command first; a `status=setup_error` digest is an environment problem, not the worker's.
-5. `executor: opus` tasks: implement them yourself in their worktree from the same brief, while workers run, then `worker.py check` and review them like any task.
+5. `executor: opus` tasks: implement them yourself in their worktree from the same brief, while workers run, then `worker.py check`. Keep them rare: a task that only needs Opus for a live run or a judgement call should be a worker task with a `gate:`. A task with `model: <provider/model>` runs on that model instead of the default worker model.
 
 What the worker gets, so you don't add it again: the brief template from `execution.md` section 6 (falls back to `prompts/worker-brief.md`), Shared context verbatim, the task section verbatim, your notes under "Changes from upstream tasks", and every `read_first` file or `#heading` section inlined. opencode also loads the repo's `AGENTS.md` on its own, but not `CLAUDE.md`: a rule that lives only in `CLAUDE.md` reaches the worker only if Shared context carries it. The worker runs with `config/opencode-worker.json`: no web access, no questions, no reading outside its worktree, no `.env` files, and no git commands that move branches or push.
 
@@ -139,6 +140,16 @@ Fix-up rounds continue the task's opencode session, so the worker keeps its cont
 1. Use the reviewer's draft, `.git/execute-plan/<plan-name>/fix-t<n>-<k>.md`, or fill `prompts/fixup.md` into that path yourself: each defect as `path:line: what is wrong, what correct looks like`, and the failing output tail from the digest.
 2. `worker.py run --plan ... --task Tn --worktree ... --session <session from result.json> --message <file> --run-id <plan>-t<n>-fix<k>`. Round 2 adds `--model <escalation model>`.
 3. Review again from the new digest: `worker.py review` picks up the fix-up run. After 2 rounds, or when the remaining fix is a few lines, fix it yourself in the task worktree and `worker.py check`.
+
+### Gates
+
+A task with a `gate:` field was split by the plan: the worker writes the code and its unit tests (the brief leaves the gate out), and you run what needs judgement or the live environment. After the diff is accepted:
+
+```bash
+worker.py gate --plan <plan.md> --task Tn --worktree <task worktree> [--timeout SEC]
+```
+
+Read each result against its `expect:` and do the manual steps (listen, look at a frame, compare a benchmark). A failure is a defect like any other: a fix-up round in the worker's session, with the gate output as the failing output, then `review` and `gate` again. `land` refuses a gated task until a gate run on its current HEAD has no failure; pass `--skip-gate` only when you judged it another way.
 
 ## Stage 5: Integrate
 

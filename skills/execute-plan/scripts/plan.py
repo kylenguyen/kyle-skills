@@ -74,6 +74,23 @@ def parse_fields(body):
     return {k: "\n".join(v).strip("\n") for k, v in fields.items()}
 
 
+ORCHESTRATOR_FIELDS = ("gate", "review", "model")
+
+
+def strip_fields(body, names):
+    """body without the named top-level '- field:' bullets and their continuation lines."""
+    out, skipping = [], False
+    for line in body.splitlines():
+        m = re.match(r"^- ([a-z_]+):", line)
+        if m:
+            skipping = m.group(1) in names
+        elif line.strip() and not line.startswith((" ", "\t")):
+            skipping = False
+        if not skipping:
+            out.append(line)
+    return "\n".join(out)
+
+
 def parse_files(value):
     files = []
     for part in re.split(r",\s*(?=`)", value):
@@ -153,6 +170,8 @@ def parse_plan(path):
         if not m:
             continue
         f = parse_fields(body)
+        # gate, review and model are for the orchestrator; the worker's brief leaves them out.
+        brief_body = strip_fields(body, ORCHESTRATOR_FIELDS)
         deps = re.findall(r"T\d+", f.get("depends_on", ""))
         tasks.append({
             "id": m.group(1),
@@ -163,7 +182,11 @@ def parse_plan(path):
             "read_first": backticked(f.get("read_first", "")),
             "verify": parse_verify(f.get("verify", "")),
             "test_names": parse_test_names(f.get("test_cases", "")),
-            "section": f"### {heading}\n{body.strip(chr(10))}",
+            "gate": parse_verify(f.get("gate", "")),
+            "review": f.get("review", "").strip() or None,
+            "model": f.get("model", "").strip().strip("`") or None,
+            "section": f"### {heading}\n{brief_body.strip(chr(10))}",
+            "full_section": f"### {heading}\n{body.strip(chr(10))}",
         })
     if not tasks:
         die(f"{path}: no '### T<n>: <title>' tasks under '## Tasks'")
@@ -311,7 +334,8 @@ def main(argv):
             print(json.dumps(t, indent=2))
         else:
             out = {k: v for k, v in plan.items() if k not in ("shared_context", "e2e")}
-            out["tasks"] = [{k: v for k, v in t.items() if k != "section"} for t in plan["tasks"]]
+            out["tasks"] = [{k: v for k, v in t.items() if k not in ("section", "full_section")}
+                            for t in plan["tasks"]]
             print(json.dumps(out, indent=2))
 
     elif cmd == "brief":
@@ -356,7 +380,8 @@ def main(argv):
                 state = "ready"
             else:
                 state = "waiting on " + ",".join(d for d in t["depends_on"] if d not in done)
-            rows.append(f"{t['id']}\t{t['executor']}\t{state}\t{t['title']}")
+            tags = "".join([" gate" if t["gate"] else "", " review:opus" if t["review"] == "opus" else ""])
+            rows.append(f"{t['id']}\t{t['executor']}{tags}\t{state}\t{t['title']}")
         print(f"plan {plan['name']}, branch {branch}: {len(done)}/{len(plan['tasks'])} done")
         print("\n".join(rows))
 

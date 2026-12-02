@@ -75,7 +75,11 @@ Read `references/plan-format.md` for the field rules and `references/writing-for
 1. Split the feature into tasks with one concern each and an outcome you can observe, about 5 files or fewer and about 300 changed lines or fewer. The usual order is contracts and types, then core logic with unit tests, then wiring and callers, then integration tests.
 2. Set `depends_on` so a task depends only on what it truly uses. Fewer edges mean more tasks in parallel. The graph must have no cycles.
 3. Make each task stand alone: inline the exact upstream interface it consumes, even if `interfaces.md` also has it.
-4. Mark a task `executor: opus` when it needs judgement the plan can't pre-make, touches auth, payments or other security-sensitive code, needs secrets or internal services, or is smaller than its own brief (under about 30 lines).
+4. Keep tasks on the worker; move only the part that needs Opus:
+   - Needs a live service, secrets, calibration against real output, or a human judgement (listen, look, benchmark): `executor: worker` with a `gate:` holding that part. The worker writes the code and offline tests.
+   - Touches auth, payments, security or data that a subtle bug would damage: `executor: worker` with `review: opus`.
+   - Hard but fully specified: `executor: worker` with `model: opencode-go/deepseek-v4-pro`.
+   - `executor: opus` only when writing the code itself needs judgement the plan can't pre-make, or the task is smaller than its own brief (under about 30 lines).
 5. Number tasks `T1`, `T2`, … in a valid execution order.
 
 ## Stage 5: Design the verification
