@@ -15,6 +15,19 @@ Run a build-plan plan to the end: every task implemented, tested, reviewed and c
 
 The worker is fast and literal, and it reports success it hasn't checked. So you never take its report as evidence: `scripts/worker.py` re-runs the task's verify commands and checks the diff after the worker stops, and you read that digest first.
 
+## Autonomy
+
+Run to the end without asking the user anything. Every decision this skill describes (fixing or splitting a task, overruling a reviewer's verdict, a fix-up or takeover, resolving a conflict, appending a task after a failed E2E step) is yours: make it, record it in `state.json` notes and `handoff.md`, and list it under "Plan changes during the run" in the final report. Don't ask "should I proceed?" or offer choices mid-run.
+
+Stop and ask only for:
+
+- `worker.py doctor` failing, or an install command failing on the feature branch
+- `ESCAPED`, or a tool path that edited outside the worktree
+- A decision that changes the plan's Goal or Scope, not just how a task gets there
+- Anything outside the feature branch and `.git/execute-plan/`: merging, pushing, touching the base branch or another checkout
+
+The quality bar is unchanged. When unsure, take the stricter path (escalate the review, read the diff, run another fix-up) rather than asking.
+
 ## Inputs and defaults
 
 | Input | Default | Changed by |
@@ -64,14 +77,14 @@ Results live in the repo's git common dir, `.git/execute-plan/<plan-name>/<run-i
 
 1. `worker.py doctor`. On FAIL, stop and tell the user what to fix (install opencode, `opencode auth login`, pick a listed model). Run `--live` on the first use on a host.
 2. If the build-plan skill sits next to this one, run its checker and stop on errors: `bash <skills dir>/build-plan/scripts/check-plan.sh docs/<plan-name>/plan.md`.
-3. The plan folder must be committed on the base branch and the working tree clean, because task worktrees start from the branch. If not, ask the user to commit or stash.
+3. Task worktrees start from the feature branch, so only the plan folder needs to be committed. If it isn't, create the feature branch and commit `docs/<plan-name>/` there as `add <plan-name> plan`. Leave the base branch and the user's other uncommitted changes alone.
 4. Read `execution.md`, and from `plan.md` the header, Goal, Scope, Shared context and Task overview, plus the task sections of the first wave. Read a later task's section (`plan.py info <plan.md> Tn`, field `section`) when it becomes ready, not before. Note the waves, which tasks are `opus`, gated or `review: opus`, and the Gotchas (tests that already fail).
 
 ## Stage 2: Set up
 
 1. Create the feature branch and integration worktree as `execution.md` section 1 says, unless they exist (a resume).
 2. `plan.py status docs/<plan-name>/plan.md`. On a resume, run `plan.py resume docs/<plan-name>/plan.md` instead and work from its output (see Sessions): a task with a worktree but no merged commit restarts from review (Stage 4) if it shows a last run, else from launch.
-3. In the integration worktree, run the Shared context install command, then `worker.py baseline`. A command failing here that Gotchas doesn't list means the plan is stale: stop and tell the user.
+3. In the integration worktree, run the Shared context install command, then `worker.py baseline`. If the install command fails, stop. Any other baseline failure that Gotchas doesn't list: if it's in a file a task lists, add a note for that task and flag it in `handoff.md`, then continue. `land` already doesn't block on failures that were there at baseline.
 4. Create `.git/execute-plan/<plan-name>/state.json` if missing:
 
    ```json
