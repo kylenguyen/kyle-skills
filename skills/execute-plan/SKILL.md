@@ -41,7 +41,8 @@ Call both by absolute path: `<this skill's directory>/scripts/...`. Below they'r
 | `worker.py baseline --plan P --worktree W` | Record typecheck, lint and whole-suite exit codes on the feature branch before any task |
 | `worker.py run --plan P --task Tn --worktree W [--notes F] [--also T1,T2] [--suite]` | Install, run the worker, then measure. Prints a digest |
 | `worker.py run ... --session S --message F --run-id <id>` | Fix-up round in the same opencode session |
-| `worker.py check --plan P --task Tn --worktree W [--also ...] [--suite]` | Measure without a worker: after your own edits, after a rebase, for `opus` tasks |
+| `worker.py check --plan P --task Tn --worktree W [--also ...] [--suite]` | Measure without a worker: after your own edits, for `opus` tasks |
+| `worker.py land --plan P --task Tn --worktree W` | Integrate an accepted task: rebase, squash, re-test, fast-forward, clean up (Stage 5) |
 
 `run` takes minutes. Start it with the Bash tool's `run_in_background` and a timeout of at least 3600000 ms, and read its output when notified. It ends with a digest:
 
@@ -119,18 +120,22 @@ Fix-up rounds continue the task's opencode session, so the worker keeps its cont
 
 ## Stage 5: Integrate
 
-Follow `execution.md` section 4, one task at a time, smallest diff first among those accepted. With this skill:
+One task at a time, smallest diff first among those accepted. `worker.py land` does `execution.md` section 4 in one call:
 
-- A conflict too big to resolve yourself goes to a fresh worker: start the rebase so the markers are present, fill the conflict brief from `execution.md` section 7 into a file, and `worker.py run --task Tn --also <other task ids> --message <file> --no-setup --run-id <plan>-t<n>-conflict1`. Review its digest as in Stage 4.
-- After the rebase and the squash to one commit, re-test with the wrapper, not by hand:
+```bash
+worker.py land --plan <plan.md> --task Tn --worktree <task worktree> [--body <file>] [--trailer "<line>"]
+```
 
-  ```bash
-  worker.py check --plan <plan.md> --task Tn --worktree <task worktree> --also <every merged task id> --suite
-  ```
+It rebases onto the feature tip, squashes to one `T<n>: <title>` commit (body from `--body`, else the worker commits' bodies; then the `Plan:` trailer and any `--trailer` lines the repo's commit rules want), re-runs the install command, then measures with this task's verify, every merged task's verify, and the typecheck, lint and whole suite. Failures that also failed at baseline don't block. If everything passes, it fast-forwards the feature branch in the integration worktree, removes the task worktree and branch, and sets the task `merged` in `state.json`. Then launch whatever just became ready.
 
-  It runs this task's verify commands, every merged task's, and the typecheck, lint and whole suite, and marks failures that also failed at baseline as `fail-at-baseline`. Any other failure: fix it on the task branch before the fast-forward.
-- After the fast-forward, `git worktree remove --force <task worktree>` is safe once `git branch --merged feature/<plan-name>` lists the task branch; the force only drops untracked build artifacts.
-- Set the task `merged` in `state.json` with its commit, and launch whatever just became ready.
+It exits 3 without landing, and says why, on:
+
+| Status | Action |
+|---|---|
+| `conflict` | The rebase was aborted; the files are listed. Up to about 3 hunks with clear intent: rerun with `--keep-conflict`, resolve, `git add`, `GIT_EDITOR=true git rebase --continue`, rerun `land`. Bigger: rerun with `--keep-conflict`, fill the conflict brief from `execution.md` section 7 into a file, and `worker.py run --task Tn --also <other task ids> --message <file> --no-setup --run-id <plan>-t<n>-conflict1`; review its digest as in Stage 4, then rerun `land` |
+| `test_failed` | The task branch now holds the squashed, rebased commit. Read the failing tails, fix on the task branch (yourself, or a fix-up in the worker's session), rerun `land`. A `check` verdict you've read and accept: `--accept-check` |
+| `gate_missing` | The task has a `gate:` that wasn't run on this HEAD (Stage 4) |
+| `dirty`, `setup_error`, `ff_failed` | Environment: fix what it names, rerun |
 
 ## Stage 6: Finish
 

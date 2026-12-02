@@ -9,6 +9,8 @@ Usage:
   worker.py check    --plan P --task Tn --worktree DIR [--base REF] [--also T1,T2] [--suite]
                      [--run-id ID]
   worker.py baseline --plan P --worktree DIR
+  worker.py land     --plan P --task Tn --worktree DIR [--body FILE] [--trailer LINE]...
+                     [--keep-conflict] [--accept-check] [--skip-gate] [--keep-worktree] [--no-setup]
 
 run      builds the brief from the plan (or sends --message FILE instead: a fix-up with --session
          continues the task's opencode session, a conflict brief without it starts a fresh one),
@@ -19,6 +21,13 @@ check    measures DIR against the task without an agent: commits and diff since 
          the plan's typecheck, lint and whole test suite with --suite).
 baseline runs the plan's typecheck, lint and whole suite in DIR and records the exit codes, so
          later --suite results can tell new failures from old ones.
+
+land     integrates an accepted task: rebases DIR onto the feature branch, squashes to one
+         `Tn: <title>` commit with the Plan trailer, re-runs the install command, measures with
+         every merged task's verify and the whole suite, fast-forwards the feature branch in its
+         own worktree, removes DIR and its branch, and marks the task merged in state.json.
+         Stops without landing on a conflict (aborted, or left in progress with --keep-conflict)
+         or a failing check. Exit 0 landed, 3 not landed.
 
 Results go to <git-common-dir>/execute-plan/<plan>/<run-id>/ (result.json, report.md,
 transcript.jsonl, verify/). The last lines printed are a digest; trust it over the worker's report.
@@ -459,6 +468,166 @@ def cmd_run(args):
     print(digest(res))
 
 
+def state_path(wt, plan_name):
+    common = git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    return os.path.join(common, "execute-plan", plan_name, "state.json")
+
+
+def update_state(wt, plan, tid, **fields):
+    path = state_path(wt, plan["name"])
+    state = json.load(open(path)) if os.path.isfile(path) else {
+        "plan": os.path.relpath(plan["path"], planlib.repo_root(plan["dir"])),
+        "branch": plan["feature_branch"], "tasks": {}}
+    state.setdefault("tasks", {}).setdefault(tid, {}).update(fields)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    json.dump(state, open(tmp, "w"), indent=1)
+    os.replace(tmp, path)
+
+
+def worktree_of(wt, branch):
+    """Path of the worktree that has branch checked out, or None."""
+    path = None
+    for line in git(wt, "worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            path = line[9:]
+        elif line == f"branch refs/heads/{branch}":
+            return path
+    return None
+
+
+def gate_result(wt, plan, task):
+    """The last `gate` run for the task, or None."""
+    p = os.path.join(os.path.dirname(state_path(wt, plan["name"])),
+                     f"{plan['name']}-{task['id'].lower()}-gate", "result.json")
+    return json.load(open(p)) if os.path.isfile(p) else None
+
+
+def land_stop(res, rdir, msg, detail=""):
+    res["reason"] = msg
+    json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+    print(f"{res['task']} status={res['status']} not landed: {msg}")
+    if detail:
+        print(detail)
+    print(f"  results: {rdir}")
+    sys.exit(3)
+
+
+def cmd_land(args):
+    plan, task, wt, base, _ = load_task(args)
+    tid = task["id"]
+    feature = plan["feature_branch"] if not args.base else args.base
+    branch = git(wt, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    integ = worktree_of(wt, feature)
+    if not integ:
+        die(f"no worktree has {feature} checked out; create the integration worktree first")
+    rid = f"{plan['name']}-{tid.lower()}-land"
+    rdir = run_dir(wt, plan["name"], rid)
+    res = {"task": tid, "run_id": rid, "run_dir": rdir, "status": "started", "branch": branch,
+           "feature": feature, "integration_worktree": integ}
+
+    if any(os.path.exists(os.path.join(git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip(), d))
+           for d in ("rebase-merge", "rebase-apply")):
+        res["status"] = "conflict"
+        land_stop(res, rdir, "a rebase is already in progress in the task worktree; finish or abort it")
+    dirty = [l for l in git(wt, "status", "--porcelain", "--untracked-files=no").splitlines() if l]
+    if dirty:
+        res["status"] = "dirty"
+        land_stop(res, rdir, "uncommitted changes to tracked files: " + ", ".join(l[3:] for l in dirty[:10]))
+    if git(integ, "status", "--porcelain", "--untracked-files=no").strip():
+        res["status"] = "dirty"
+        land_stop(res, rdir, f"the integration worktree {integ} has uncommitted changes")
+
+    if task.get("gate") and not args.skip_gate:
+        g = gate_result(wt, plan, task)
+        head = git(wt, "rev-parse", "HEAD").strip()
+        if not g or g.get("head") != head or g.get("gate_overall") == "fail":
+            res["status"] = "gate_missing"
+            land_stop(res, rdir, "the task has a gate: run `worker.py gate` on the current HEAD and judge it "
+                      "first (or pass --skip-gate if it was judged another way)",
+                      f"  last gate: {'none' if not g else g.get('gate_overall') + ' at ' + g.get('head', '?')[:10]}")
+
+    # Body of the squashed commit: --body, else the worker commits' bodies minus trailers.
+    start = git(wt, "merge-base", "HEAD", feature).strip()
+    if args.body:
+        body = open(args.body).read().strip()
+    else:
+        raw = git(wt, "log", "--reverse", "--format=%b%x00", f"{start}..HEAD").split("\x00")
+        keep = []
+        for b in raw:
+            for line in b.strip().splitlines():
+                if line.strip() and not re.match(r"^[A-Za-z-]+: ", line) and line not in keep:
+                    keep.append(line)
+        body = "\n".join(keep).strip() or task["title"]
+
+    r = subprocess.run(["git", "-C", wt, "rebase", feature], capture_output=True, text=True,
+                       env=dict(os.environ, GIT_EDITOR="true"))
+    if r.returncode != 0:
+        conflicted = git(wt, "diff", "--name-only", "--diff-filter=U", check=False).split()
+        res.update(status="conflict", conflicted=conflicted)
+        if args.keep_conflict:
+            land_stop(res, rdir, "rebase stopped on conflicts, left in progress",
+                      "  conflicted: " + ", ".join(conflicted))
+        git(wt, "rebase", "--abort", check=False)
+        land_stop(res, rdir, "rebase conflict, rebase aborted (rerun with --keep-conflict to resolve)",
+                  "  conflicted: " + ", ".join(conflicted))
+
+    git(wt, "reset", "--soft", feature)
+    if not git(wt, "diff", "--cached", "--name-only").strip():
+        res["status"] = "empty"
+        land_stop(res, rdir, "nothing left to land after the rebase")
+    msg = [f"{tid}: {task['title']}", body, "\n".join([f"Plan: {plan['name']}"] + (args.trailer or []))]
+    cmd = ["git", "-C", wt, "commit", "-q", "--no-verify"]
+    for m in msg:
+        cmd += ["-m", m]
+    subprocess.run(cmd, check=True)
+    head = git(wt, "rev-parse", "HEAD").strip()
+    res["head"] = head
+
+    setup = None if args.no_setup else plan["commands"].get("install")
+    if setup:
+        code, secs, out = run_shell(setup, wt, SETUP_TIMEOUT, os.path.join(rdir, "setup.log"))
+        if code != 0:
+            res["status"] = "setup_error"
+            land_stop(res, rdir, f"install failed after the rebase (exit {code})", tail(out))
+
+    done = planlib.done_tasks(plan, feature) or set()
+    also = [t["id"] for t in plan["tasks"] if t["id"] in done and t["id"] != tid]
+    res["measure"] = measure(plan, task, wt, feature, also, True, rdir)
+    res["status"] = "checked"
+    overall = res["measure"]["verify_overall"]
+    if overall == "fail" or (overall == "check" and not args.accept_check):
+        res["status"] = "test_failed"
+        land_stop(res, rdir, f"verify={res['measure']['verify_summary']} after the rebase; the task branch "
+                  "keeps the squashed commit, fix it there and rerun land"
+                  + ("" if overall == "fail" else " (or --accept-check after reading the logs)"),
+                  "\n".join(digest(res).splitlines()[1:-1]))
+
+    r = subprocess.run(["git", "-C", integ, "merge", "--ff-only", "-q", branch], capture_output=True, text=True)
+    if r.returncode != 0:
+        res["status"] = "ff_failed"
+        land_stop(res, rdir, f"fast-forward of {feature} failed (did it move?): {r.stderr.strip()}")
+    res["status"] = "landed"
+    res["commit"] = head
+    removed = False
+    if not args.keep_worktree and branch in git(integ, "branch", "--merged", feature, "--format=%(refname:short)").split():
+        os.chdir(integ)
+        r1 = subprocess.run(["git", "-C", integ, "worktree", "remove", "--force", wt], capture_output=True, text=True)
+        r2 = subprocess.run(["git", "-C", integ, "branch", "-d", branch], capture_output=True, text=True)
+        removed = r1.returncode == 0 and r2.returncode == 0
+    res["worktree_removed"] = removed
+    json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+    update_state(integ, plan, tid, status="merged", commit=head[:12])
+    m = res["measure"]
+    base_fail = sum(1 for r in m["suite"] if r["verdict"] == "fail-at-baseline")
+    print(f"{tid} landed {head[:12]} on {feature} verify={m['verify_summary']}"
+          + (f" ({base_fail} fail-at-baseline)" if base_fail else "")
+          + f" also={len(also)} worktree={'removed' if removed else 'kept'}")
+    for f in m["flags"]:
+        print(f"  flag: {f}")
+    print(f"  results: {rdir}")
+
+
 def cmd_baseline(args):
     plan = planlib.parse_plan(args.plan)
     wt = os.path.abspath(args.worktree)
@@ -556,12 +725,23 @@ def main():
     c = sub.add_parser("check")
     common(c)
 
+    l = sub.add_parser("land")
+    common(l)
+    l.add_argument("--body")
+    l.add_argument("--trailer", action="append")
+    l.add_argument("--keep-conflict", action="store_true")
+    l.add_argument("--accept-check", action="store_true")
+    l.add_argument("--skip-gate", action="store_true")
+    l.add_argument("--keep-worktree", action="store_true")
+    l.add_argument("--no-setup", action="store_true")
+
     b = sub.add_parser("baseline")
     b.add_argument("--plan", required=True)
     b.add_argument("--worktree", required=True)
 
     args = ap.parse_args()
-    {"doctor": cmd_doctor, "run": cmd_run, "check": cmd_check, "baseline": cmd_baseline}[args.cmd](args)
+    {"doctor": cmd_doctor, "run": cmd_run, "check": cmd_check, "baseline": cmd_baseline,
+     "land": cmd_land}[args.cmd](args)
 
 
 if __name__ == "__main__":
