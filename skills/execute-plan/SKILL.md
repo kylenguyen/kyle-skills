@@ -17,12 +17,12 @@ The worker is fast and literal, and it reports success it hasn't checked. So you
 
 ## Autonomy
 
-Run to the end without asking the user anything. Every decision this skill describes (fixing or splitting a task, overruling a reviewer's verdict, a fix-up or takeover, resolving a conflict, appending a task after a failed E2E step) is yours: make it, record it in `state.json` notes and `handoff.md`, and list it under "Plan changes during the run" in the final report. Don't ask "should I proceed?" or offer choices mid-run.
+Run to the end without asking the user anything. Every decision this skill describes (fixing or splitting a task, overruling a reviewer's verdict, a fix-up or takeover, resolving a conflict, appending a task after a failed E2E step) is yours: make it, record it with `worker.py note` and in `handoff.md`, and list it under "Plan changes during the run" in the final report. Don't ask "should I proceed?" or offer choices mid-run.
 
 Stop and ask only for:
 
 - `worker.py doctor` failing, or an install command failing on the feature branch
-- `ESCAPED`, or a tool path that edited outside the worktree
+- `ESCAPED` (a run's own tool calls changed another checkout), or a tool path that edited outside the worktree
 - A decision that changes the plan's Goal or Scope, not just how a task gets there
 - Anything outside the feature branch and `.git/execute-plan/`: merging, pushing, touching the base branch or another checkout
 
@@ -60,7 +60,9 @@ Call both by absolute path: `<this skill's directory>/scripts/...`. Below they'r
 | `worker.py check --plan P --task Tn --worktree W [--also ...] [--suite]` | Measure without a worker: after your own edits, for `opus` tasks |
 | `worker.py review --plan P --task Tn --worktree W` | First-pass review of the latest run on DeepSeek Pro: verdict, defects, fix-up draft (Stage 4) |
 | `worker.py gate --plan P --task Tn --worktree W` | Run a gated task's `gate:` commands (live runs, calibration, benchmarks) and list its manual steps |
-| `worker.py land --plan P --task Tn --worktree W` | Integrate an accepted task: rebase, squash, re-test, fast-forward, clean up (Stage 5) |
+| `worker.py land --plan P --task Tn --worktree W` | Integrate an accepted task: squash, rebase, re-test, fast-forward, clean up (Stage 5) |
+| `worker.py resolve --plan P --task Tn --worktree W [--model M] [--session S]` | A worker resolves a rebase conflict; the wrapper builds its brief, continues the rebase and measures (Stage 5) |
+| `worker.py note --plan P --task Tn "<text>"` | Append a decision or note to the task's entry in `state.json` |
 
 `run` takes minutes. Start it with the Bash tool's `run_in_background` and a timeout of at least 3600000 ms, and read its output when notified. It ends with a digest:
 
@@ -71,7 +73,7 @@ T3 status=finished worker=DONE verify=pass (3/3) flags=1 commits=1 diff=+120/-8 
   results: <repo>/.git/execute-plan/<plan>/<run-id>
 ```
 
-Results live in the repo's git common dir, `.git/execute-plan/<plan-name>/<run-id>/`, so they're never tracked and every worktree shares them: `prompt.md` (what the worker got), `report.md` (what it said), `result.json` (what was measured), `verify/*.log`, `transcript.jsonl`, `setup.log`. Run ids: `<plan>-t3`, `<plan>-t3-fix1`, `<plan>-t3-conflict1`.
+Results live in the repo's git common dir, `.git/execute-plan/<plan-name>/<run-id>/`, so they're never tracked and every worktree shares them: `prompt.md` (what the worker got), `report.md` (what it said), `result.json` (what was measured), `verify/*.log`, `transcript.jsonl`, `setup.log`. Run ids: `<plan>-t3`, `<plan>-t3-fix1`, `<plan>-t3-conflict1`. The same directory holds `state.json`, which every `worker.py` command keeps current (below).
 
 ## Stage 1: Preflight
 
@@ -85,16 +87,7 @@ Results live in the repo's git common dir, `.git/execute-plan/<plan-name>/<run-i
 1. Create the feature branch and integration worktree as `execution.md` section 1 says, unless they exist (a resume).
 2. `plan.py status docs/<plan-name>/plan.md`. On a resume, run `plan.py resume docs/<plan-name>/plan.md` instead and work from its output (see Sessions): a task with a worktree but no merged commit restarts from review (Stage 4) if it shows a last run, else from launch.
 3. In the integration worktree, run the Shared context install command, then `worker.py baseline`. If the install command fails, stop. Any other baseline failure that Gotchas doesn't list: if it's in a file a task lists, add a note for that task and flag it in `handoff.md`, then continue. `land` already doesn't block on failures that were there at baseline.
-4. Create `.git/execute-plan/<plan-name>/state.json` if missing:
-
-   ```json
-   {"plan": "docs/<plan-name>/plan.md", "branch": "feature/<plan-name>", "integration_worktree": "<path>",
-    "tasks": {"T1": {"status": "pending | running | review | fixup | integrating | merged | blocked",
-                     "runs": ["<plan>-t1"], "session": "ses_...", "fixup_rounds": 0,
-                     "model": "opencode-go/deepseek-v4.1-flash", "commit": null, "notes": ""}}}
-   ```
-
-   Update it after every launch, review decision and merge. Git (`plan.py status`) is the truth for what's merged; the state file holds sessions, rounds and notes.
+4. `baseline` creates `.git/execute-plan/<plan-name>/state.json`. Don't edit it by hand: `run`, `check`, `review`, `gate`, `land` and `resolve` update their task's entry under a lock (status, runs, last run, session, fix-up rounds, model, verify summary, review verdict, gate result, land result), and your decisions go in with `worker.py note`. Status moves through `running`, then `review` (measured, not yet reviewed), `accepted`, `fixup` or `opus_review` (from `review`), `integrating`, and `merged`; a stop leaves the failure as the status (`blocked`, `timeout`, `agent_error`, `setup_error`, `conflict`, `test_failed`, `gate_missing`) and `land_reason` saying why. Git (`plan.py status`) is the truth for what's merged.
 
 ## Stage 3: Launch
 
@@ -124,7 +117,8 @@ A first-pass reviewer on DeepSeek Pro reads every diff; you read the digest and 
 
    | Digest | Action |
    |---|---|
-   | `ESCAPED` or `tool_paths_outside_worktree` with edits outside | Stop. A worker changed another checkout: inspect it with `git -C <path> status` and `log`, tell the user, and don't launch more workers until it's understood |
+   | `ESCAPED` or `tool_paths_outside_worktree` with edits outside | Stop. The run's own tool calls point at files that changed in another checkout: inspect it with `git -C <path> status` and `log`, tell the user, and don't launch more workers until it's understood |
+   | `other_checkout_changed` | Another checkout changed during the run, but no tool call of the run points there: usually the user or another agent working in it, and `land` moving the integration worktree is already excluded. Glance at the listed files; if they fit the task's work, treat it as `ESCAPED`, otherwise carry on |
    | `status=blocked` | Read its reason in `report.md`. The plan is wrong: fix the task in `plan.md`, commit it on the feature branch, delete the task worktree and branch, relaunch |
    | `setup_error`, or `agent_error` with an API or auth message | Not the worker's fault: fix the environment (`worker.py doctor`), relaunch; it doesn't count as a round |
    | `timeout` with an empty diff | Relaunch once with the same brief; the second time, split the task in the plan or take it over |
@@ -179,7 +173,7 @@ It exits 3 without landing, and says why, on:
 
 | Status | Action |
 |---|---|
-| `conflict` | The rebase was aborted; the files are listed. Up to about 3 hunks with clear intent: rerun with `--keep-conflict`, resolve, `git add`, `GIT_EDITOR=true git rebase --continue`, rerun `land`. Bigger: rerun with `--keep-conflict`, fill the conflict brief from `execution.md` section 7 into a file, and `worker.py run --task Tn --also <other task ids> --message <file> --no-setup --run-id <plan>-t<n>-conflict1`; review its digest as in Stage 4, then rerun `land` |
+| `conflict` | The rebase was aborted; the files are listed. `land` squashes the task first, so there is one round of conflicts at most. Up to about 3 hunks with clear intent: rerun with `--keep-conflict`, resolve, `git add`, `GIT_EDITOR=true git rebase --continue`, rerun `land`. Bigger: `worker.py resolve --plan <plan.md> --task Tn --worktree <task worktree>` (in the background). It starts the rebase, fills `prompts/conflict-brief.md` (conflicted files, the merged tasks that touched them, both sides' verify commands), lets a worker edit and `git add`, checks that no conflict markers are left, continues the rebase itself and measures. `status=resolved`: review the digest as in Stage 4, then rerun `land`. `status=conflict` or `blocked`: the rebase is still in progress; rerun `resolve` with `--session <session> --model <escalation model>` once, then resolve it yourself |
 | `test_failed` | The task branch now holds the squashed, rebased commit. Read the failing tails, fix on the task branch (yourself, or a fix-up in the worker's session), rerun `land`. A `check` verdict you've read and accept: `--accept-check` |
 | `gate_missing` | The task has a `gate:` that wasn't run on this HEAD (Stage 4) |
 | `dirty`, `setup_error`, `ff_failed` | Environment: fix what it names, rerun |
@@ -201,7 +195,7 @@ Run one wave child at a time, and launch no workers yourself while one runs.
 1. Start with `plan.py resume`, read `execution.md`, the header, Shared context and Task overview of `plan.md`, `handoff.md`, and the sections of the in-flight and ready tasks only. Don't re-read finished tasks, old digests or supporting docs unless a decision needs them. Carry on from Stage 2.
 2. Budget: the session ends once the wave it started has landed, or 6 tasks have landed, whichever comes first. From then on launch nothing new; finish reviewing, gating and landing what is running.
 3. While only background work is left, end your turn with one line and wait for its notification.
-4. At the boundary, with no worker, review or gate running: make sure `state.json` is current, then write `.git/execute-plan/<plan-name>/handoff.md`, 30 lines at most. Put in what the next session can't get from git, `state.json` or `plan.py resume`: decisions and plan changes made so far, upstream deviations the next tasks need (and which `notes-t<n>.md` already hold them), environment quirks (env vars, tool paths, slow or flaky commands), anything half done. Not a log of what happened.
+4. At the boundary, with no worker, review or gate running: record any decision not yet in `state.json` with `worker.py note`, then write `.git/execute-plan/<plan-name>/handoff.md`, 30 lines at most. Put in what the next session can't get from git, `state.json` or `plan.py resume`: decisions and plan changes made so far, upstream deviations the next tasks need (and which `notes-t<n>.md` already hold them), environment quirks (env vars, tool paths, slow or flaky commands), anything half done. Not a log of what happened.
 5. As a child, end with a reply of 10 lines at most. Its first line is `WAVE DONE`, or `WAVE STOPPED: <reason>` for an Autonomy stop condition (don't ask; the conductor tells the user). Then list the tasks landed and blocked, your decisions, and what's next. As a user-started session, tell the user the same and that they should start a fresh session (or `/clear`) and say "resume the plan docs/<plan-name>/plan.md". Then stop.
 
 Without `delegate_task` (outside T3 Code), the first session runs Stages 1 and 2 and then works as a wave session.

@@ -13,11 +13,12 @@ Usage:
   worker.py gate     --plan P --task Tn --worktree DIR [--timeout SEC]
   worker.py land     --plan P --task Tn --worktree DIR [--body FILE] [--trailer LINE]...
                      [--keep-conflict] [--accept-check] [--skip-gate] [--keep-worktree] [--no-setup]
+  worker.py resolve  --plan P --task Tn --worktree DIR [--model M] [--timeout SEC] [--session ID]
+  worker.py note     --plan P --task Tn TEXT
 
 run      builds the brief from the plan (or sends --message FILE instead: a fix-up with --session
-         continues the task's opencode session, a conflict brief without it starts a fresh one),
-         runs the install command (not when continuing a session), runs opencode headless in DIR,
-         then runs `check`.
+         continues the task's opencode session), runs the install command (not when continuing a
+         session), runs opencode headless in DIR, then runs `check`.
 check    measures DIR against the task without an agent: commits and diff since the merge base
          with --base, guard flags, the task's verify commands (plus --also tasks' verify, plus
          the plan's typecheck, lint and whole test suite with --suite).
@@ -37,6 +38,14 @@ land     integrates an accepted task: rebases DIR onto the feature branch, squas
          own worktree, removes DIR and its branch, and marks the task merged in state.json.
          Stops without landing on a conflict (aborted, or left in progress with --keep-conflict)
          or a failing check. Exit 0 landed, 3 not landed.
+resolve  resolves a rebase conflict with a worker: squashes and starts the rebase unless one is in
+         progress, fills prompts/conflict-brief.md (conflicted files, the merged tasks that touched
+         them, both sides' verify commands), lets the worker edit and `git add`, then checks no
+         conflict markers are left, continues the rebase itself and measures. Rerun land after.
+note     appends TEXT to the task's notes in state.json.
+
+run, check, review, gate, land and resolve keep the task's entry in state.json current (status,
+runs, session, fix-up rounds, verdict, gate, land result); notes are yours, through `note`.
 
 Results go to <git-common-dir>/execute-plan/<plan>/<run-id>/ (result.json, report.md,
 transcript.jsonl, verify/). The last lines printed are a digest; trust it over the worker's report.
@@ -44,6 +53,7 @@ transcript.jsonl, verify/). The last lines printed are a digest; trust it over t
 Exit codes: 0 finished (read the digest for pass or fail), 1 could not run, 2 bad usage.
 """
 import argparse
+import fcntl
 import fnmatch
 import json
 import os
@@ -163,23 +173,89 @@ def suite_items(plan):
             for k in ("typecheck", "lint", "test_suite") if k in plan["commands"]]
 
 
-def other_checkouts(wt):
-    """HEAD and status of the repo's other worktrees, to catch a worker editing outside its own.
-    Task worktrees (branch task/...) are skipped: parallel workers change those legitimately."""
-    states, path = {}, None
+def worktrees(wt):
+    """(path, branch ref) of every worktree of the repo."""
+    out, path, branch = [], None, ""
     for line in git(wt, "worktree", "list", "--porcelain").splitlines() + [""]:
         if line.startswith("worktree "):
             path, branch = line[9:], ""
         elif line.startswith("branch "):
             branch = line[7:]
         elif not line and path:
-            if (os.path.realpath(path) != os.path.realpath(wt) and os.path.isdir(path)
-                    and not branch.startswith("refs/heads/task/")):
-                head = git(path, "rev-parse", "HEAD", check=False).strip()
-                status = git(path, "status", "--porcelain", check=False)
-                states[path] = (head, status)
+            out.append((path, branch))
             path = None
+    return out
+
+
+def other_checkouts(wt):
+    """HEAD and status lines of the repo's other worktrees, to catch a worker editing outside its own.
+    Task worktrees (branch task/...) are skipped: parallel workers change those legitimately."""
+    states = {}
+    for path, branch in worktrees(wt):
+        if (os.path.realpath(path) != os.path.realpath(wt) and os.path.isdir(path)
+                and not branch.startswith("refs/heads/task/")):
+            head = git(path, "rev-parse", "HEAD", check=False).strip()
+            status = git(path, "status", "--porcelain", check=False).splitlines()
+            states[path] = (head, status)
     return states
+
+
+def landed_log(wt):
+    common = git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    return os.path.join(common, "execute-plan", "landed-commits")
+
+
+def moved_by_land(path, old, new, landed):
+    """True if HEAD in path moved from old to new only by fast-forwarding to commits `land` made."""
+    if not old or not new:
+        return False
+    if subprocess.run(["git", "-C", path, "merge-base", "--is-ancestor", old, new]).returncode != 0:
+        return False
+    commits = git(path, "rev-list", f"{old}..{new}", check=False).split()
+    return bool(commits) and all(c in landed for c in commits)
+
+
+def referenced_paths(agent, wt):
+    """Paths the agent's tool calls named: file tool paths, plus absolute, ~ and ../ paths in shell commands."""
+    home = os.path.expanduser("~")
+    refs = set(agent["abs_paths"])
+    for cmd, cwd in agent["commands"]:
+        cmd = re.sub(r"\$\{?HOME\}?", home, cmd)
+        here = cwd if cwd and os.path.isabs(cwd) else wt
+        for tok in re.findall(r"[^\s'\";|&<>()`=,]+", cmd):
+            if tok.startswith("~"):
+                tok = home + tok[1:]
+            if tok.startswith("/"):
+                refs.add(tok)
+            elif tok == ".." or tok.startswith("../"):
+                refs.add(os.path.join(here, tok))
+    return {os.path.realpath(r) for r in refs}
+
+
+def escapes(wt, before, after, agent):
+    """Split changes to other checkouts during an agent run into ones the agent's tool calls point at
+    (ESCAPED) and ones they don't (the user or another agent working there). HEAD moves that are
+    `land` fast-forwarding the integration worktree are expected and ignored."""
+    landed = set(open(landed_log(wt)).read().split()) if os.path.isfile(landed_log(wt)) else set()
+    refs = referenced_paths(agent, wt)
+    own = os.path.realpath(wt)
+    hard, soft = [], []
+    for path, (head, status) in after.items():
+        if path not in before or before[path] == (head, status):
+            continue
+        bhead, bstatus = before[path]
+        files = sorted({l[3:].split(" -> ")[-1].strip('"').rstrip("/") for l in set(bstatus) ^ set(status)})
+        moved = head != bhead and not moved_by_land(path, bhead, head, landed)
+        if not moved and not files:
+            continue
+        root = os.path.realpath(path)
+        mine = [r for r in refs if (r == root or r.startswith(root + "/"))
+                and not (r == own or r.startswith(own + "/"))]
+        targets = [os.path.join(root, f) for f in files]
+        hit = (moved and mine) or any(t == r or t.startswith(r + "/") for t in targets for r in mine)
+        what = ([f"HEAD {bhead[:10]} -> {head[:10]}"] if moved else []) + files[:5]
+        (hard if hit else soft).append(f"{path} ({', '.join(what)})")
+    return hard, soft
 
 
 def matches(path, patterns):
@@ -297,7 +373,7 @@ def measure(plan, task, wt, base, also, suite, rdir):
 def parse_transcript(path):
     info = {"session": None, "tokens": {"input": 0, "output": 0, "reasoning": 0, "cache_read": 0},
             "cost": 0.0, "tool_calls": 0, "tool_errors": 0, "errors": [], "report": "",
-            "abs_paths": set()}
+            "abs_paths": set(), "commands": []}
     last_msg, texts = None, {}
     if not os.path.isfile(path):
         info["abs_paths"] = []
@@ -326,6 +402,8 @@ def parse_transcript(path):
                 v = inp.get(key)
                 if isinstance(v, str) and os.path.isabs(v):
                     info["abs_paths"].add(v)
+            if isinstance(inp.get("command"), str):
+                info["commands"].append((inp["command"], inp.get("workdir") or inp.get("cwd")))
         elif t == "text":
             mid = part.get("messageID")
             texts.setdefault(mid, []).append(part.get("text", ""))
@@ -395,11 +473,14 @@ def cmd_check(args):
     res = {"task": task["id"], "run_id": rid, "run_dir": rdir, "status": "checked",
            "measure": measure(plan, task, wt, base, also, args.suite, rdir)}
     json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+    update_state(wt, plan, task["id"], change=add_run(rid), status="review", worktree=wt,
+                 verify=res["measure"]["verify_summary"])
     print(digest(res))
 
 
 def run_opencode(prompt, wt, model, config, title, timeout, rdir, session=None):
-    """Run opencode headless in wt. Returns (agent info from the transcript, changed other checkouts)."""
+    """Run opencode headless in wt. Returns (agent info from the transcript, other checkouts it changed,
+    other checkouts that changed without the agent pointing at them)."""
     cmd = ["opencode", "run", "--standalone", "--auto", "--format", "json", "--archived",
            "--model", model, "--title", title]
     if session:
@@ -425,10 +506,25 @@ def run_opencode(prompt, wt, model, config, title, timeout, rdir, session=None):
                 os.killpg(p.pid, signal.SIGKILL)
                 p.wait()
             code = 124
-    escaped = [p for p, state in other_checkouts(wt).items() if others_before.get(p) != state]
     agent = parse_transcript(transcript)
     agent.update({"exit": code, "seconds": round(time.time() - t0), "timed_out": timed_out})
-    return agent, escaped
+    escaped, others = escapes(wt, others_before, other_checkouts(wt), agent)
+    return agent, escaped, others
+
+
+def agent_flags(res, agent, escaped, others, wt):
+    """Copy the agent info into res and put its escape flags first."""
+    res["agent"] = {k: v for k, v in agent.items() if k not in ("report", "abs_paths", "commands")}
+    flags = res["measure"]["flags"] if res.get("measure") else res.setdefault("flags", [])
+    root = os.path.realpath(wt)
+    outside = [p for p in agent["abs_paths"] if not (os.path.realpath(p) + "/").startswith(root + "/")]
+    if others:
+        flags.insert(0, "other_checkout_changed: " + "; ".join(others)
+                     + " (no tool call of this run points there: likely you or another agent)")
+    if outside:
+        flags.insert(0, "tool_paths_outside_worktree: " + ", ".join(outside[:10]))
+    if escaped:
+        flags.insert(0, "ESCAPED: this run changed other checkouts: " + "; ".join(escaped))
 
 
 def cmd_run(args):
@@ -447,6 +543,7 @@ def cmd_run(args):
         prompt, _ = planlib.fill_brief(plan, task, notes)
     with open(os.path.join(rdir, "prompt.md"), "w") as f:
         f.write(prompt)
+    update_state(wt, plan, task["id"], change=add_run(rid), status="running", worktree=wt, model=model)
 
     setup = None if args.no_setup else (args.setup or (None if args.session else plan["commands"].get("install")))
     if setup:
@@ -456,15 +553,15 @@ def cmd_run(args):
             res["status"] = "setup_error"
             res["setup"]["tail"] = tail(out)
             json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+            update_state(wt, plan, task["id"], status="setup_error")
             print(digest(res) + "\n  setup failed:\n" + "\n".join("        | " + l for l in tail(out).splitlines()))
             return
 
-    agent, escaped = run_opencode(prompt, wt, model, OPENCODE_CONFIG, f"{plan['name']} {task['id']}",
-                                  args.timeout, rdir, args.session)
+    agent, escaped, others = run_opencode(prompt, wt, model, OPENCODE_CONFIG, f"{plan['name']} {task['id']}",
+                                          args.timeout, rdir, args.session)
     code, timed_out = agent["exit"], agent["timed_out"]
     with open(os.path.join(rdir, "report.md"), "w") as f:
         f.write(agent["report"])
-    res["agent"] = {k: v for k, v in agent.items() if k != "report"}
     res["worker_status"] = worker_status(agent["report"])
     if timed_out:
         res["status"] = "timeout"
@@ -475,15 +572,10 @@ def cmd_run(args):
     else:
         res["status"] = "finished"
     res["measure"] = measure(plan, task, wt, base, also, args.suite, rdir)
-    root = os.path.realpath(wt)
-    outside_paths = [p for p in agent["abs_paths"]
-                     if not (os.path.realpath(p) + "/").startswith(root + "/")]
-    res["agent"].pop("abs_paths", None)
-    if outside_paths:
-        res["measure"]["flags"].insert(0, "tool_paths_outside_worktree: " + ", ".join(outside_paths[:10]))
-    if escaped:
-        res["measure"]["flags"].insert(0, "ESCAPED: other checkouts changed during the run: " + ", ".join(escaped))
+    agent_flags(res, agent, escaped, others, wt)
     json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+    update_state(wt, plan, task["id"], status="review" if res["status"] == "finished" else res["status"],
+                 session=agent["session"], verify=res["measure"]["verify_summary"])
     print(digest(res))
 
 
@@ -492,16 +584,41 @@ def state_path(wt, plan_name):
     return os.path.join(common, "execute-plan", plan_name, "state.json")
 
 
-def update_state(wt, plan, tid, **fields):
+def add_run(rid):
+    """A state change that records run rid; fix-up rounds are the -fix<k> runs recorded."""
+    def change(t):
+        runs = t.setdefault("runs", [])
+        if rid not in runs:
+            runs.append(rid)
+        t["fixup_rounds"] = sum(1 for r in runs if re.search(r"-fix\d+$", r))
+        t["last_run"] = rid
+    return change
+
+
+def update_state(wt, plan, tid=None, change=None, **fields):
+    """Update state.json under a lock (background runs write it concurrently): set fields on task tid,
+    then apply change(task) if given. Creates the file, and fills integration_worktree, when missing."""
     path = state_path(wt, plan["name"])
-    state = json.load(open(path)) if os.path.isfile(path) else {
-        "plan": os.path.relpath(plan["path"], planlib.repo_root(plan["dir"])),
-        "branch": plan["feature_branch"], "tasks": {}}
-    state.setdefault("tasks", {}).setdefault(tid, {}).update(fields)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    json.dump(state, open(tmp, "w"), indent=1)
-    os.replace(tmp, path)
+    with open(path + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.load(open(path)) if os.path.isfile(path) else {
+            "plan": os.path.relpath(plan["path"], planlib.repo_root(plan["dir"])),
+            "branch": plan["feature_branch"], "tasks": {}}
+        if not state.get("integration_worktree"):
+            integ = worktree_of(wt, plan["feature_branch"])
+            if integ:
+                state["integration_worktree"] = integ
+        if tid:
+            t = state.setdefault("tasks", {}).setdefault(tid, {})
+            t.update(fields)
+            if change:
+                change(t)
+            t["updated"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(state, f, indent=1)
+        os.replace(tmp, path)
 
 
 def worktree_of(wt, branch):
@@ -522,14 +639,70 @@ def gate_result(wt, plan, task):
     return json.load(open(p)) if os.path.isfile(p) else None
 
 
-def land_stop(res, rdir, msg, detail=""):
+def land_stop(res, rdir, msg, detail="", wt=None, plan=None):
     res["reason"] = msg
     json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+    if wt and plan:
+        update_state(wt, plan, res["task"], status=res["status"], land_reason=msg)
     print(f"{res['task']} status={res['status']} not landed: {msg}")
     if detail:
         print(detail)
     print(f"  results: {rdir}")
     sys.exit(3)
+
+
+def rebase_dir(wt):
+    """The state directory of a rebase in progress in wt, or None."""
+    for d in ("rebase-merge", "rebase-apply"):
+        p = git(wt, "rev-parse", "--path-format=absolute", "--git-path", d).strip()
+        if os.path.isdir(p):
+            return p
+    return None
+
+
+def land_message(wt, plan, task, start, body_file=None, trailers=None):
+    """The landed commit's message parts: subject, body (--body, else the task commits' bodies minus
+    trailers), trailers."""
+    if body_file:
+        body = open(body_file).read().strip()
+    else:
+        raw = git(wt, "log", "--reverse", "--format=%b%x00", f"{start}..HEAD").split("\x00")
+        keep = []
+        for b in raw:
+            for line in b.strip().splitlines():
+                if line.strip() and not re.match(r"^[A-Za-z-]+: ", line) and line not in keep:
+                    keep.append(line)
+        body = "\n".join(keep).strip() or task["title"]
+    return [f"{task['id']}: {task['title']}", body, "\n".join([f"Plan: {plan['name']}"] + (trailers or []))]
+
+
+def squash(wt, start, msg):
+    """Squash the commits since start into one commit with message msg. Squashing before a rebase means
+    at most one round of conflicts. Returns False if there is nothing to land."""
+    commits = git(wt, "rev-list", f"{start}..HEAD").split()
+    if not commits:
+        return False
+    if len(commits) == 1 and git(wt, "log", "-1", "--format=%B").strip() == "\n\n".join(msg).strip():
+        return True
+    git(wt, "reset", "--soft", start)
+    if not git(wt, "diff", "--cached", "--name-only").strip():
+        return False
+    cmd = ["git", "-C", wt, "commit", "-q", "--no-verify"]
+    for m in msg:
+        cmd += ["-m", m]
+    subprocess.run(cmd, check=True)
+    return True
+
+
+def start_rebase(wt, feature):
+    """Rebase wt onto feature. Returns (ok, conflicted files)."""
+    r = subprocess.run(["git", "-C", wt, "rebase", feature], capture_output=True, text=True,
+                       env=dict(os.environ, GIT_EDITOR="true"))
+    if r.returncode == 0:
+        return True, []
+    if not rebase_dir(wt):
+        die(f"git rebase {feature} failed: {(r.stderr or r.stdout).strip()}")
+    return False, git(wt, "diff", "--name-only", "--diff-filter=U", check=False).split()
 
 
 def cmd_land(args):
@@ -545,61 +718,43 @@ def cmd_land(args):
     res = {"task": tid, "run_id": rid, "run_dir": rdir, "status": "started", "branch": branch,
            "feature": feature, "integration_worktree": integ}
 
-    if any(os.path.exists(os.path.join(git(wt, "rev-parse", "--path-format=absolute", "--git-dir").strip(), d))
-           for d in ("rebase-merge", "rebase-apply")):
-        res["status"] = "conflict"
-        land_stop(res, rdir, "a rebase is already in progress in the task worktree; finish or abort it")
+    def stop(status, msg, detail=""):
+        res["status"] = status
+        land_stop(res, rdir, msg, detail, wt, plan)
+
+    if rebase_dir(wt):
+        stop("conflict", "a rebase is in progress in the task worktree: run `worker.py resolve`, or finish "
+             "or abort it by hand")
     dirty = [l for l in git(wt, "status", "--porcelain", "--untracked-files=no").splitlines() if l]
     if dirty:
-        res["status"] = "dirty"
-        land_stop(res, rdir, "uncommitted changes to tracked files: " + ", ".join(l[3:] for l in dirty[:10]))
+        stop("dirty", "uncommitted changes to tracked files: " + ", ".join(l[3:] for l in dirty[:10]))
     if git(integ, "status", "--porcelain", "--untracked-files=no").strip():
-        res["status"] = "dirty"
-        land_stop(res, rdir, f"the integration worktree {integ} has uncommitted changes")
+        stop("dirty", f"the integration worktree {integ} has uncommitted changes")
 
     if task.get("gate") and not args.skip_gate:
         g = gate_result(wt, plan, task)
         head = git(wt, "rev-parse", "HEAD").strip()
         if not g or g.get("head") != head or g.get("gate_overall") == "fail":
-            res["status"] = "gate_missing"
-            land_stop(res, rdir, "the task has a gate: run `worker.py gate` on the current HEAD and judge it "
-                      "first (or pass --skip-gate if it was judged another way)",
-                      f"  last gate: {'none' if not g else g.get('gate_overall') + ' at ' + g.get('head', '?')[:10]}")
+            stop("gate_missing", "the task has a gate: run `worker.py gate` on the current HEAD and judge it "
+                 "first (or pass --skip-gate if it was judged another way)",
+                 f"  last gate: {'none' if not g else g.get('gate_overall') + ' at ' + g.get('head', '?')[:10]}")
+    update_state(wt, plan, tid, status="integrating")
 
-    # Body of the squashed commit: --body, else the worker commits' bodies minus trailers.
     start = git(wt, "merge-base", "HEAD", feature).strip()
-    if args.body:
-        body = open(args.body).read().strip()
-    else:
-        raw = git(wt, "log", "--reverse", "--format=%b%x00", f"{start}..HEAD").split("\x00")
-        keep = []
-        for b in raw:
-            for line in b.strip().splitlines():
-                if line.strip() and not re.match(r"^[A-Za-z-]+: ", line) and line not in keep:
-                    keep.append(line)
-        body = "\n".join(keep).strip() or task["title"]
-
-    r = subprocess.run(["git", "-C", wt, "rebase", feature], capture_output=True, text=True,
-                       env=dict(os.environ, GIT_EDITOR="true"))
-    if r.returncode != 0:
-        conflicted = git(wt, "diff", "--name-only", "--diff-filter=U", check=False).split()
-        res.update(status="conflict", conflicted=conflicted)
+    msg = land_message(wt, plan, task, start, args.body, args.trailer)
+    if not squash(wt, start, msg):
+        stop("empty", "the task branch has no changes to land")
+    ok, conflicted = start_rebase(wt, feature)
+    if not ok:
+        res["conflicted"] = conflicted
         if args.keep_conflict:
-            land_stop(res, rdir, "rebase stopped on conflicts, left in progress",
-                      "  conflicted: " + ", ".join(conflicted))
+            stop("conflict", "rebase stopped on conflicts, left in progress (resolve by hand, or "
+                 "`worker.py resolve`)", "  conflicted: " + ", ".join(conflicted))
         git(wt, "rebase", "--abort", check=False)
-        land_stop(res, rdir, "rebase conflict, rebase aborted (rerun with --keep-conflict to resolve)",
-                  "  conflicted: " + ", ".join(conflicted))
-
-    git(wt, "reset", "--soft", feature)
-    if not git(wt, "diff", "--cached", "--name-only").strip():
-        res["status"] = "empty"
-        land_stop(res, rdir, "nothing left to land after the rebase")
-    msg = [f"{tid}: {task['title']}", body, "\n".join([f"Plan: {plan['name']}"] + (args.trailer or []))]
-    cmd = ["git", "-C", wt, "commit", "-q", "--no-verify"]
-    for m in msg:
-        cmd += ["-m", m]
-    subprocess.run(cmd, check=True)
+        stop("conflict", "rebase conflict, rebase aborted: run `worker.py resolve` (or land --keep-conflict "
+             "to resolve by hand)", "  conflicted: " + ", ".join(conflicted))
+    if not git(wt, "rev-list", f"{feature}..HEAD").strip():
+        stop("empty", "nothing left to land after the rebase")
     head = git(wt, "rev-parse", "HEAD").strip()
     res["head"] = head
 
@@ -607,8 +762,7 @@ def cmd_land(args):
     if setup:
         code, secs, out = run_shell(setup, wt, SETUP_TIMEOUT, os.path.join(rdir, "setup.log"))
         if code != 0:
-            res["status"] = "setup_error"
-            land_stop(res, rdir, f"install failed after the rebase (exit {code})", tail(out))
+            stop("setup_error", f"install failed after the rebase (exit {code})", tail(out))
 
     done = planlib.done_tasks(plan, feature) or set()
     also = [t["id"] for t in plan["tasks"] if t["id"] in done and t["id"] != tid]
@@ -616,16 +770,17 @@ def cmd_land(args):
     res["status"] = "checked"
     overall = res["measure"]["verify_overall"]
     if overall == "fail" or (overall == "check" and not args.accept_check):
-        res["status"] = "test_failed"
-        land_stop(res, rdir, f"verify={res['measure']['verify_summary']} after the rebase; the task branch "
-                  "keeps the squashed commit, fix it there and rerun land"
-                  + ("" if overall == "fail" else " (or --accept-check after reading the logs)"),
-                  "\n".join(digest(res).splitlines()[1:-1]))
+        stop("test_failed", f"verify={res['measure']['verify_summary']} after the rebase; the task branch "
+             "keeps the squashed commit, fix it there and rerun land"
+             + ("" if overall == "fail" else " (or --accept-check after reading the logs)"),
+             "\n".join(digest(res).splitlines()[1:-1]))
 
+    # Record the commit before the fast-forward, so runs in flight don't take the move for an escape.
+    with open(landed_log(wt), "a") as f:
+        f.write(head + "\n")
     r = subprocess.run(["git", "-C", integ, "merge", "--ff-only", "-q", branch], capture_output=True, text=True)
     if r.returncode != 0:
-        res["status"] = "ff_failed"
-        land_stop(res, rdir, f"fast-forward of {feature} failed (did it move?): {r.stderr.strip()}")
+        stop("ff_failed", f"fast-forward of {feature} failed (did it move?): {r.stderr.strip()}")
     res["status"] = "landed"
     res["commit"] = head
     removed = False
@@ -636,7 +791,7 @@ def cmd_land(args):
         removed = r1.returncode == 0 and r2.returncode == 0
     res["worktree_removed"] = removed
     json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
-    update_state(integ, plan, tid, status="merged", commit=head[:12])
+    update_state(integ, plan, tid, status="merged", commit=head[:12], land_reason=None)
     m = res["measure"]
     base_fail = sum(1 for r in m["suite"] if r["verdict"] == "fail-at-baseline")
     print(f"{tid} landed {head[:12]} on {feature} verify={m['verify_summary']}"
@@ -645,6 +800,137 @@ def cmd_land(args):
     for f in m["flags"]:
         print(f"  flag: {f}")
     print(f"  results: {rdir}")
+
+
+CONFLICT_BRIEF = os.path.join(SKILL_DIR, "prompts", "conflict-brief.md")
+CONFLICT_MARKER = re.compile(r"^(<<<<<<<|>>>>>>>)( |$)", re.M)
+
+
+def conflict_tasks(wt, plan, rb, conflicted):
+    """Merged tasks the rebase conflicts with: the plan's commits between the branch's old base and the
+    feature tip that touch a conflicted file, or all of them if none does."""
+    try:
+        onto = open(os.path.join(rb, "onto")).read().strip()
+        orig = open(os.path.join(rb, "orig-head")).read().strip()
+    except OSError:
+        return []
+    old = git(wt, "merge-base", orig, onto, check=False).strip()
+    rng = f"{old}..{onto}" if old else onto
+
+    def ids(paths):
+        log = git(wt, "log", f"--grep=^Plan: {plan['name']}$", "--format=%s", rng, "--", *paths, check=False)
+        return {m.group(1) for line in log.splitlines() for m in [re.match(r"^(T\d+):", line)] if m}
+    found = ids(conflicted) or ids([])
+    return [t["id"] for t in plan["tasks"] if t["id"] in found]
+
+
+def conflict_brief(plan, task, conflicted, merged):
+    others = [t for t in plan["tasks"] if t["id"] in merged]
+    verify = []
+    for t in [task] + others:
+        for v in t["verify"]:
+            line = f"- `{v['cmd']}`" + (f" (expect: {v['expect']})" if v["expect"] else "")
+            if not v["manual"] and line not in verify:
+                verify.append(line)
+    values = {"TASK_ID": task["id"], "TITLE": task["title"], "PLAN_NAME": plan["name"],
+              "CONFLICTED_FILES": "\n".join(f"- `{f}`" for f in conflicted),
+              "MERGED_TASK_IDS": ", ".join(merged) or "earlier work",
+              "VERIFY_COMMANDS": "\n".join(verify) or "none",
+              "MERGED_TASK_SECTIONS": "\n\n".join(t["section"] for t in others)
+              or "(no task commit on the feature branch touches these files)",
+              "TASK_SECTION": task["section"], "SHARED_CONTEXT": plan["shared_context"]}
+    return re.sub(r"<<([A-Z_]+)>>", lambda m: values.get(m.group(1), m.group(0)), open(CONFLICT_BRIEF).read())
+
+
+def cmd_resolve(args):
+    plan, task, wt, base, _ = load_task(args)
+    tid = task["id"]
+    feature = args.base or plan["feature_branch"]
+    if not shutil.which("opencode"):
+        die("opencode not on PATH")
+
+    if not rebase_dir(wt):
+        if [l for l in git(wt, "status", "--porcelain", "--untracked-files=no").splitlines() if l]:
+            die("uncommitted changes to tracked files in the task worktree; commit or discard them first")
+        start = git(wt, "merge-base", "HEAD", feature).strip()
+        if not squash(wt, start, land_message(wt, plan, task, start)):
+            die(f"{tid} has no changes to rebase")
+        ok, _ = start_rebase(wt, feature)
+        if ok:
+            print(f"{tid} rebased onto {feature} without conflicts: run `worker.py land`")
+            return
+    rb = rebase_dir(wt)
+    conflicted = git(wt, "diff", "--name-only", "--diff-filter=U").split()
+    if not conflicted:
+        die("a rebase is in progress with no conflicted files: continue or abort it by hand")
+    merged = conflict_tasks(wt, plan, rb, conflicted)
+
+    root = os.path.dirname(state_path(wt, plan["name"]))
+    pat = re.compile(rf"^{re.escape(plan['name'])}-{tid.lower()}-conflict(\d+)$")
+    k = max([int(m.group(1)) for d in os.listdir(root) for m in [pat.match(d)] if m], default=0) + 1
+    rid = args.run_id or f"{plan['name']}-{tid.lower()}-conflict{k}"
+    rdir = run_dir(wt, plan["name"], rid)
+    model = resolve_model(args.model, plan, task)
+    res = {"task": tid, "run_id": rid, "run_dir": rdir, "model": model, "worktree": wt,
+           "conflicted": conflicted, "merged_tasks": merged}
+    prompt = conflict_brief(plan, task, conflicted, merged)
+    with open(os.path.join(rdir, "prompt.md"), "w") as f:
+        f.write(prompt)
+    update_state(wt, plan, tid, change=add_run(rid), status="resolving", model=model)
+
+    agent, escaped, others = run_opencode(prompt, wt, model, OPENCODE_CONFIG, f"{plan['name']} {tid} conflict",
+                                          args.timeout, rdir, args.session)
+    with open(os.path.join(rdir, "report.md"), "w") as f:
+        f.write(agent["report"])
+    res["worker_status"] = worker_status(agent["report"])
+
+    left = [f for f in conflicted if os.path.isfile(os.path.join(wt, f))
+            and CONFLICT_MARKER.search(open(os.path.join(wt, f), errors="replace").read())]
+    reason = ""
+    if agent["timed_out"]:
+        res["status"] = "timeout"
+    elif res["worker_status"] == "BLOCKED":
+        res["status"] = "blocked"
+    elif left:
+        res["status"], reason = "conflict", "conflict markers left in: " + ", ".join(left)
+    else:
+        git(wt, "add", "-u")
+        unmerged = git(wt, "diff", "--name-only", "--diff-filter=U").split()
+        if unmerged:
+            res["status"], reason = "conflict", "still unmerged: " + ", ".join(unmerged)
+        else:
+            r = subprocess.run(["git", "-C", wt, "rebase", "--continue"], capture_output=True, text=True,
+                               env=dict(os.environ, GIT_EDITOR="true"))
+            if r.returncode == 0:
+                res["status"] = "resolved"
+            else:
+                again = git(wt, "diff", "--name-only", "--diff-filter=U", check=False).split()
+                res["status"] = "conflict"
+                reason = (f"the rebase stopped again on: {', '.join(again)}; run resolve again" if again else
+                          f"rebase --continue failed: {(r.stderr or r.stdout).strip()[:300]}")
+    res["reason"] = reason
+    if res["status"] == "resolved":
+        res["measure"] = measure(plan, task, wt, feature, merged, False, rdir)
+    agent_flags(res, agent, escaped, others, wt)
+    json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+    update_state(wt, plan, tid, status="review" if res["status"] == "resolved" else res["status"],
+                 session=agent["session"], land_reason=reason or None,
+                 verify=(res.get("measure") or {}).get("verify_summary"))
+    out = digest(res).splitlines()
+    if res["status"] != "resolved":
+        out[1:1] = ([f"  flag: {f}" for f in res.get("flags", [])]
+                    + [f"  rebase left in progress: {reason or res['status']}"])
+    print("\n".join(out))
+
+
+def cmd_note(args):
+    plan = planlib.parse_plan(args.plan)
+    tid = planlib.find_task(plan, args.task)["id"]
+
+    def change(t):
+        t["notes"] = (t["notes"] + "; " if t.get("notes") else "") + args.text
+    update_state(plan["dir"], plan, tid, change=change)
+    print(f"{tid} notes updated")
 
 
 REVIEW_BRIEF = os.path.join(SKILL_DIR, "prompts", "review-brief.md")
@@ -713,7 +999,7 @@ def opus_reasons(task, measured, verdict, risks):
     if verdict in (None, "ESCALATE"):
         why.append("reviewer escalated" if verdict else "reviewer gave no verdict")
     serious = [f.split(":")[0] for f in m.get("flags", [])
-               if not f.startswith(("commit_message", "uncommitted_changes"))]
+               if not f.startswith(("commit_message", "uncommitted_changes", "other_checkout_changed"))]
     if any(f.startswith(("ESCAPED", "tool_paths_outside_worktree")) for f in serious):
         why.append("flags: " + ", ".join(serious))
     elif verdict == "ACCEPT":
@@ -763,12 +1049,12 @@ def cmd_review(args):
         res["status"] = "skipped"
     else:
         before = git(wt, "status", "--porcelain")
-        agent, escaped = run_opencode(prompt, wt, model, REVIEWER_CONFIG, f"{plan['name']} {task['id']} review",
-                                      args.timeout, rdir)
+        agent, escaped, _ = run_opencode(prompt, wt, model, REVIEWER_CONFIG,
+                                         f"{plan['name']} {task['id']} review", args.timeout, rdir)
         with open(os.path.join(rdir, "review.md"), "w") as f:
             f.write(agent["report"])
         verdict, defects, risks, reason = parse_review(agent["report"])
-        res["agent"] = {k: v for k, v in agent.items() if k not in ("report", "abs_paths")}
+        res["agent"] = {k: v for k, v in agent.items() if k not in ("report", "abs_paths", "commands")}
         res["status"] = "timeout" if agent["timed_out"] else ("agent_error" if agent["exit"] else "finished")
         changed = escaped + (["task worktree"] if git(wt, "rev-parse", "HEAD").strip() != head
                              or git(wt, "status", "--porcelain") != before else [])
@@ -782,6 +1068,10 @@ def cmd_review(args):
         res["fixup_draft"] = fixup_draft(wt, plan, task, measured, defects)
     res["opus_must_read_diff"] = opus_reasons(task, measured, verdict, risks)
     json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+    status = ("fixup" if verdict == "FIXUP" else
+              "accepted" if verdict == "ACCEPT" and not res["opus_must_read_diff"] else "opus_review")
+    update_state(wt, plan, task["id"], status=status, review=f"{verdict or 'NONE'} of {src}",
+                 fixup_draft=res.get("fixup_draft"))
 
     head_line = (f"{task['id']} review={verdict or 'NONE'} defects={len(defects)} risks={len(risks)}"
                  f" of={src} model={model}")
@@ -821,6 +1111,7 @@ def cmd_gate(args):
     res = {"task": task["id"], "run_id": rid, "run_dir": rdir, "status": "gated", "head": head,
            "gate": results, "manual": manual, "gate_overall": overall}
     json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+    update_state(wt, plan, task["id"], gate=f"{overall} at {head[:12]}")
     print(f"{task['id']} gate={overall} ({sum(r['verdict'] == 'pass' for r in results)}/{len(results)})"
           f" manual={len(manual)} head={head[:12]}")
     for r in results:
@@ -840,6 +1131,7 @@ def cmd_baseline(args):
     rdir = run_dir(wt, plan["name"], "baseline")
     results = run_verify(suite_items(plan), wt, os.path.join(rdir, "verify"), "suite")
     json.dump({r["cmd"]: r["exit"] for r in results}, open(baseline_path(wt, plan["name"]), "w"), indent=2)
+    update_state(wt, plan)
     for r in results:
         print(f"{'pass' if r['exit'] == 0 else 'FAIL'}  {r['cmd']}  (exit {r['exit']}, {r['seconds']}s)")
         if r["exit"] != 0:
@@ -937,6 +1229,17 @@ def main():
     v.add_argument("--timeout", type=int, default=REVIEW_TIMEOUT)
     v.add_argument("--from-run")
 
+    rs = sub.add_parser("resolve")
+    common(rs)
+    rs.add_argument("--model")
+    rs.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    rs.add_argument("--session")
+
+    n = sub.add_parser("note")
+    n.add_argument("--plan", required=True)
+    n.add_argument("--task", required=True)
+    n.add_argument("text")
+
     gp = sub.add_parser("gate")
     common(gp)
     gp.add_argument("--timeout", type=int, default=GATE_TIMEOUT)
@@ -957,7 +1260,7 @@ def main():
 
     args = ap.parse_args()
     {"doctor": cmd_doctor, "run": cmd_run, "check": cmd_check, "baseline": cmd_baseline,
-     "land": cmd_land, "review": cmd_review,
+     "land": cmd_land, "review": cmd_review, "resolve": cmd_resolve, "note": cmd_note,
      "gate": cmd_gate}[args.cmd](args)
 
 

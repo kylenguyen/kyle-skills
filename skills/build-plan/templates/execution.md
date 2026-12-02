@@ -61,19 +61,19 @@ Integrate one task at a time, in task-id order among those accepted. When severa
 
 In the task worktree:
 
-1. Rebase onto the current feature tip: `git rebase feature/{plan-name}`.
-2. On conflict:
+1. Squash to one commit with the required message, so the rebase has at most one round of conflicts:
+   ```bash
+   git reset --soft $(git merge-base HEAD feature/{plan-name})
+   git commit -m "T<n>: <title>" -m "<why, one line>" -m "Plan: {plan-name}"
+   ```
+2. Rebase onto the current feature tip: `git rebase feature/{plan-name}`.
+3. On conflict:
 
    | Conflict | Resolver |
    |---|---|
-   | Up to about 3 hunks and the intent of both sides is clear | Resolve it yourself, `git add`, `git rebase --continue` |
-   | Larger, or logic must be re-implemented | `git rebase --abort`, then give a fresh worker the conflict brief (section 7) in this worktree; review its result as in section 3 |
+   | Up to about 3 hunks and the intent of both sides is clear | Resolve it yourself, `git add`, `GIT_EDITOR=true git rebase --continue` |
+   | Larger, or logic must be re-implemented | Leave the rebase in progress and give a fresh worker the conflict brief (section 7) in this worktree. The worker only edits files and runs `git add`; when it stops, check that no conflict markers are left, then run `GIT_EDITOR=true git rebase --continue` yourself. Review the result as in section 3 |
 
-3. Squash to one commit with the required message:
-   ```bash
-   git reset --soft feature/{plan-name}
-   git commit -m "T<n>: <title>" -m "<why, one line>" -m "Plan: {plan-name}"
-   ```
 4. Re-test after every rebase, because text can merge cleanly while behaviour breaks: run this task's verify commands, the verify commands of every task merged so far, and the Shared context typecheck, lint and whole test suite. Fix failures on the task branch before going on.
 5. In the integration worktree, fast-forward: `git merge --ff-only task/{plan-name}-t<n>`.
 6. Remove the task worktree and delete the task branch: `git worktree remove ...`, `git branch -d task/{plan-name}-t<n>`.
@@ -137,7 +137,7 @@ OPEN ISSUES: <anything uncertain or unfinished, or none>
 
 ## 7. Conflict brief
 
-Use when a rebase conflict is too big to resolve yourself. Start the rebase in the task worktree first (`git rebase feature/{plan-name}`) so the conflict markers are present.
+Use when a rebase conflict is too big to resolve yourself. Squash and start the rebase in the task worktree first (section 4) so the conflict markers are present. The worker can't run `git rebase` (its deny rules block it), so you continue the rebase after it stops.
 
 ````markdown
 # Resolve rebase conflict: <<TASK_ID>> onto the feature branch
@@ -147,9 +147,10 @@ A `git rebase` is in progress in your working directory and has stopped on confl
 Both sides must survive. The feature branch already contains <<MERGED_TASK_IDS>>, described below; your branch adds <<TASK_ID>>. Keep every behaviour from both, using the feature branch's version of any shared interface.
 
 Steps:
-1. Resolve each conflicted file, then `git add` it and run `git rebase --continue` (with `GIT_EDITOR=true`). Repeat until the rebase finishes.
-2. Run all verify commands below and fix what fails, changing only the conflicted files where possible.
-3. Report as in the worker brief, with STATUS and the verify results. Don't make extra commits; the orchestrator squashes.
+1. Remove every conflict marker from each conflicted file by merging both sides, then `git add` the file.
+2. Don't run `git rebase`, `git commit`, `git reset`, `git checkout` or `git stash`; the orchestrator continues the rebase after you stop.
+3. Run all verify commands below and fix what fails, changing only the conflicted files where possible; `git add` every file you change.
+4. Report as in the worker brief, with STATUS and the verify results. If the two tasks truly contradict each other, report BLOCKED instead of choosing one.
 
 Verify commands (both tasks):
 <<VERIFY_COMMANDS>>

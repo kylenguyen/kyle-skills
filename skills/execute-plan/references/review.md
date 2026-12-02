@@ -28,7 +28,8 @@ Review answers one question: does the diff do exactly what the task section says
 
 | Flag | Usual cause | Action |
 |---|---|---|
-| `ESCAPED` | The worker changed another checkout of the repo | Stop everything; see SKILL.md, Stage 4 |
+| `ESCAPED` | The run's own tool calls point at files that changed in another checkout of the repo | Stop everything; see SKILL.md, Stage 4 |
+| `other_checkout_changed` | Another checkout changed during the run, but no tool call of the run points there | Usually the user or another agent; see SKILL.md, Stage 4 |
 | `tool_paths_outside_worktree` | A worker tool call used an absolute path outside its worktree (reads included; most are refused by the deny rules) | Check which paths and whether the call succeeded (`transcript.jsonl`). Edits outside: treat as `ESCAPED`. Refused reads: note it, carry on |
 | `no_commit` | Worker didn't commit (timeout, or forgot) | If the work is right but uncommitted, a fix-up asking only for the commit; else a fix-up |
 | `no_changes` | Worker did nothing, or worked somewhere else | Read `report.md`, then the transcript tail |
