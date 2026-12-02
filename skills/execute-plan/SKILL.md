@@ -186,13 +186,25 @@ It exits 3 without landing, and says why, on:
 
 ## Sessions: one wave each
 
-Every call you make re-reads the whole conversation, so in a long session each call costs several times what it does in a fresh one. Run the plan as a series of short sessions that hand off through files:
+Every call you make re-reads the whole conversation, so in a long session each call costs several times what it does in a fresh one. Run each wave in a fresh session that hands off through files.
 
-1. Budget: a session ends once the wave it started has landed, or 6 tasks have landed, whichever comes first. From then on launch nothing new; finish reviewing, gating and landing what is running.
-2. At the boundary, with no worker, review or gate running: make sure `state.json` is current, then write `.git/execute-plan/<plan-name>/handoff.md`, 30 lines at most. Put in what the next session can't get from git, `state.json` or `plan.py resume`: decisions and plan changes made this session, upstream deviations the next tasks need (and which `notes-t<n>.md` already hold them), environment quirks (env vars, tool paths, slow or flaky commands), anything half done. Not a log of what happened.
-3. Tell the user which tasks landed and what's next, and that they should start a fresh session (or `/clear`) and say "resume the plan docs/<plan-name>/plan.md". Then stop.
+**Conductor** (the session the user started, when `delegate_task` is available): run Stages 1 and 2, then loop:
 
-A resumed session starts with `plan.py resume`, reads `execution.md`, the header, Shared context and Task overview of `plan.md`, and the sections of the in-flight and ready tasks only. It doesn't re-read finished tasks, old digests or supporting docs unless a decision needs them. Then it carries on from Stage 2.
+1. `delegate_task`: async, same provider and model, `isolation: shared`, task "You are a wave session for execute-plan, not the conductor. Resume the plan docs/<plan-name>/plan.md with the execute-plan skill, run one wave, and follow its wave session rules." Then end your turn; the child wakes you.
+2. Every turn the child ends wakes you. A reply whose first line isn't `WAVE DONE` or `WAVE STOPPED` is interim (the child is waiting on its workers): end your turn again. Don't poll the child or read its thread.
+3. `WAVE STOPPED: <reason>`: tell the user what it names and stop. `WAVE DONE`: run `plan.py status`. If tasks remain, start the next wave child; if every task is merged, run Stage 6 yourself.
+
+Run one wave child at a time, and launch no workers yourself while one runs.
+
+**Wave session** (a conductor's child, or a session the user started with "resume the plan"):
+
+1. Start with `plan.py resume`, read `execution.md`, the header, Shared context and Task overview of `plan.md`, `handoff.md`, and the sections of the in-flight and ready tasks only. Don't re-read finished tasks, old digests or supporting docs unless a decision needs them. Carry on from Stage 2.
+2. Budget: the session ends once the wave it started has landed, or 6 tasks have landed, whichever comes first. From then on launch nothing new; finish reviewing, gating and landing what is running.
+3. While only background work is left, end your turn with one line and wait for its notification.
+4. At the boundary, with no worker, review or gate running: make sure `state.json` is current, then write `.git/execute-plan/<plan-name>/handoff.md`, 30 lines at most. Put in what the next session can't get from git, `state.json` or `plan.py resume`: decisions and plan changes made so far, upstream deviations the next tasks need (and which `notes-t<n>.md` already hold them), environment quirks (env vars, tool paths, slow or flaky commands), anything half done. Not a log of what happened.
+5. As a child, end with a reply of 10 lines at most. Its first line is `WAVE DONE`, or `WAVE STOPPED: <reason>` for an Autonomy stop condition (don't ask; the conductor tells the user). Then list the tasks landed and blocked, your decisions, and what's next. As a user-started session, tell the user the same and that they should start a fresh session (or `/clear`) and say "resume the plan docs/<plan-name>/plan.md". Then stop.
+
+Without `delegate_task` (outside T3 Code), the first session runs Stages 1 and 2 and then works as a wave session.
 
 ## Stage 6: Finish
 
