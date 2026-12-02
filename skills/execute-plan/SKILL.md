@@ -38,6 +38,7 @@ Call both by absolute path: `<this skill's directory>/scripts/...`. Below they'r
 |---|---|
 | `plan.py status <plan.md>` | Done, ready and waiting tasks, from the `Plan: <name>` commits on the feature branch |
 | `plan.py info <plan.md> [Tn]` | Parsed plan or task as JSON: files, verify commands, test names, commands |
+| `plan.py resume <plan.md>` | Short handoff for a fresh session: in-flight tasks with their last run, review, gate and land results, ready tasks, Gotchas, pending notes, `handoff.md` |
 | `plan.py brief <plan.md> Tn [--notes F] [--out F]` | The exact brief a worker gets. Read it once per task before launch |
 | `worker.py doctor [--live]` | Preflight: opencode, model available, worker deny rules load; `--live` also runs a 1-file smoke task |
 | `worker.py baseline --plan P --worktree W` | Record typecheck, lint and whole-suite exit codes on the feature branch before any task |
@@ -64,12 +65,12 @@ Results live in the repo's git common dir, `.git/execute-plan/<plan-name>/<run-i
 1. `worker.py doctor`. On FAIL, stop and tell the user what to fix (install opencode, `opencode auth login`, pick a listed model). Run `--live` on the first use on a host.
 2. If the build-plan skill sits next to this one, run its checker and stop on errors: `bash <skills dir>/build-plan/scripts/check-plan.sh docs/<plan-name>/plan.md`.
 3. The plan folder must be committed on the base branch and the working tree clean, because task worktrees start from the branch. If not, ask the user to commit or stash.
-4. Read `plan.md` and `execution.md` in full. Note the waves, which tasks are `opus`, gated or `review: opus`, and the Gotchas (tests that already fail).
+4. Read `execution.md`, and from `plan.md` the header, Goal, Scope, Shared context and Task overview, plus the task sections of the first wave. Read a later task's section (`plan.py info <plan.md> Tn`, field `section`) when it becomes ready, not before. Note the waves, which tasks are `opus`, gated or `review: opus`, and the Gotchas (tests that already fail).
 
 ## Stage 2: Set up
 
 1. Create the feature branch and integration worktree as `execution.md` section 1 says, unless they exist (a resume).
-2. `plan.py status docs/<plan-name>/plan.md`. On a resume, also read `state.json` (below) and list leftover task worktrees with `git worktree list`; a task with a worktree but no merged commit restarts from review (Stage 4) if its last `result.json` exists, else from launch.
+2. `plan.py status docs/<plan-name>/plan.md`. On a resume, run `plan.py resume docs/<plan-name>/plan.md` instead and work from its output (see Sessions): a task with a worktree but no merged commit restarts from review (Stage 4) if it shows a last run, else from launch.
 3. In the integration worktree, run the Shared context install command, then `worker.py baseline`. A command failing here that Gotchas doesn't list means the plan is stale: stop and tell the user.
 4. Create `.git/execute-plan/<plan-name>/state.json` if missing:
 
@@ -169,6 +170,16 @@ It exits 3 without landing, and says why, on:
 | `test_failed` | The task branch now holds the squashed, rebased commit. Read the failing tails, fix on the task branch (yourself, or a fix-up in the worker's session), rerun `land`. A `check` verdict you've read and accept: `--accept-check` |
 | `gate_missing` | The task has a `gate:` that wasn't run on this HEAD (Stage 4) |
 | `dirty`, `setup_error`, `ff_failed` | Environment: fix what it names, rerun |
+
+## Sessions: one wave each
+
+Every call you make re-reads the whole conversation, so in a long session each call costs several times what it does in a fresh one. Run the plan as a series of short sessions that hand off through files:
+
+1. Budget: a session ends once the wave it started has landed, or 6 tasks have landed, whichever comes first. From then on launch nothing new; finish reviewing, gating and landing what is running.
+2. At the boundary, with no worker, review or gate running: make sure `state.json` is current, then write `.git/execute-plan/<plan-name>/handoff.md`, 30 lines at most. Put in what the next session can't get from git, `state.json` or `plan.py resume`: decisions and plan changes made this session, upstream deviations the next tasks need (and which `notes-t<n>.md` already hold them), environment quirks (env vars, tool paths, slow or flaky commands), anything half done. Not a log of what happened.
+3. Tell the user which tasks landed and what's next, and that they should start a fresh session (or `/clear`) and say "resume the plan docs/<plan-name>/plan.md". Then stop.
+
+A resumed session starts with `plan.py resume`, reads `execution.md`, the header, Shared context and Task overview of `plan.md`, and the sections of the in-flight and ready tasks only. It doesn't re-read finished tasks, old digests or supporting docs unless a decision needs them. Then it carries on from Stage 2.
 
 ## Stage 6: Finish
 
