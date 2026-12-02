@@ -11,6 +11,7 @@ Run a build-plan plan to the end: every task implemented, tested, reviewed and c
 |---|---|---|
 | Orchestrator | You (Claude Code) | The whole plan folder, every digest and diff, the integration worktree |
 | Worker | `opencode run` on DeepSeek Flash, one fresh session per task, in the task's own worktree | Its brief only: the worker brief rules, Shared context, its task section, its `read_first` docs. Plus whatever it reads in its worktree |
+| Reviewer | `opencode run` on DeepSeek Pro, read-only, one session per review | The task section, Shared context, the digest, the worker's report and the diff |
 
 The worker is fast and literal, and it reports success it hasn't checked. So you never take its report as evidence: `scripts/worker.py` re-runs the task's verify commands and checks the diff after the worker stops, and you read that digest first.
 
@@ -21,6 +22,7 @@ The worker is fast and literal, and it reports success it hasn't checked. So you
 | Plan | `docs/<plan-name>/plan.md`, the one the user names or the only plan in `docs/` | User names one |
 | Worker model | `opencode-go/deepseek-v4.1-flash` (the plan's `Worker model` line if it holds a full `provider/model` id) | "use model X"; `--model` per run. `deepseek/deepseek-flash` uses the direct DeepSeek API instead |
 | Escalation model | `opencode-go/deepseek-v4-pro` | User names one |
+| Reviewer model | `opencode-go/deepseek-v4-pro` | `--model` per review, or `EXECUTE_PLAN_REVIEW_MODEL` |
 | Max parallel workers | The number `execution.md` gives, else 3 | User names a number |
 | Worker timeout | 1800 s per run | `--timeout` |
 | Fix-up rounds per task | 2 | User names a number |
@@ -42,6 +44,7 @@ Call both by absolute path: `<this skill's directory>/scripts/...`. Below they'r
 | `worker.py run --plan P --task Tn --worktree W [--notes F] [--also T1,T2] [--suite]` | Install, run the worker, then measure. Prints a digest |
 | `worker.py run ... --session S --message F --run-id <id>` | Fix-up round in the same opencode session |
 | `worker.py check --plan P --task Tn --worktree W [--also ...] [--suite]` | Measure without a worker: after your own edits, for `opus` tasks |
+| `worker.py review --plan P --task Tn --worktree W` | First-pass review of the latest run on DeepSeek Pro: verdict, defects, fix-up draft (Stage 4) |
 | `worker.py land --plan P --task Tn --worktree W` | Integrate an accepted task: rebase, squash, re-test, fast-forward, clean up (Stage 5) |
 
 `run` takes minutes. Start it with the Bash tool's `run_in_background` and a timeout of at least 3600000 ms, and read its output when notified. It ends with a digest:
@@ -100,23 +103,42 @@ What the worker gets, so you don't add it again: the brief template from `execut
 
 ## Stage 4: Review
 
-Read `references/review.md` before the first review. Read in this order and stop once the decision is clear: the digest, then `report.md`, then the diff (`git -C <task worktree> diff <start>..HEAD`, `start` is in `result.json`). Never read the transcript, except its last 50 lines when the status is `agent_error` or `timeout` and the diff is empty.
+A first-pass reviewer on DeepSeek Pro reads every diff; you read the digest and its verdict, and the full diff only when the verdict or the measurements say so. Your context is the expensive part of the run: don't open a diff, log or source file the decision doesn't need.
 
-| Digest | Action |
-|---|---|
-| `verify=pass`, no flags, diff reads right against `acceptance` and `test_cases` | Integrate (Stage 5) |
-| `verify=check` | Open each listed `verify/*.log` and compare it with the `expect:`; treat a real mismatch as a failure |
-| Verify fails, flags, or the diff misses a test case or an acceptance point | Fix-up round (below) |
-| `ESCAPED` or `tool_paths_outside_worktree` with edits outside | Stop. A worker changed another checkout: inspect it with `git -C <path> status` and `log`, tell the user, and don't launch more workers until it's understood |
-| `status=blocked` | Read its reason. The plan is wrong: fix the task in `plan.md`, commit it on the feature branch, delete the task worktree and branch, relaunch |
-| `setup_error`, or `agent_error` with an API or auth message | Not the worker's fault: fix the environment (`worker.py doctor`), relaunch; it doesn't count as a round |
-| `timeout` | Relaunch once with the same brief; the second time, split the task in the plan or take it over |
+1. Handle these straight from the digest, without a review:
+
+   | Digest | Action |
+   |---|---|
+   | `ESCAPED` or `tool_paths_outside_worktree` with edits outside | Stop. A worker changed another checkout: inspect it with `git -C <path> status` and `log`, tell the user, and don't launch more workers until it's understood |
+   | `status=blocked` | Read its reason in `report.md`. The plan is wrong: fix the task in `plan.md`, commit it on the feature branch, delete the task worktree and branch, relaunch |
+   | `setup_error`, or `agent_error` with an API or auth message | Not the worker's fault: fix the environment (`worker.py doctor`), relaunch; it doesn't count as a round |
+   | `timeout` with an empty diff | Relaunch once with the same brief; the second time, split the task in the plan or take it over |
+
+2. Otherwise run the reviewer (a minute or two; background it when other work is waiting):
+
+   ```bash
+   worker.py review --plan <plan.md> --task Tn --worktree <task worktree>
+   ```
+
+   It reviews the task's latest measured run and prints `review=ACCEPT | FIXUP | ESCALATE`, its defects and risks, a filled fix-up draft for FIXUP, and an `opus:` line with the reasons when you must read the diff yourself (the plan marks the task `review: opus`, the reviewer escalated or gave no verdict, it accepted despite failing verify or flags, the task has a gate, or a tool path left the worktree).
+
+3. Decide:
+
+   | Review | Action |
+   |---|---|
+   | `ACCEPT`, no `opus:` line | Land it (Stage 5). Exception: the first ACCEPT of each session, read the diff anyway, to catch a reviewer that passes everything |
+   | `FIXUP`, no `opus:` line | Read the defects. Delete any that are wrong from the draft, add any you know of, then run the fix-up round with the draft as `--message` |
+   | Any `opus:` line | Read `references/review.md` (first time only) and review it yourself: `report.md`, then the diff (`git -C <task worktree> diff <start>..HEAD`, `start` in `result.json`), using the reviewer's defects and risks as leads. A `verify=check` line: open each listed `verify/*.log` and compare it with the `expect:` |
+
+   Gated tasks: once the diff is accepted, run the gate (below) before landing.
+
+Never read the transcript, except its last 50 lines when the status is `agent_error` or `timeout` and the diff is empty.
 
 Fix-up rounds continue the task's opencode session, so the worker keeps its context and the round costs little:
 
-1. Fill `prompts/fixup.md` into `.git/execute-plan/<plan-name>/fix-t<n>-<k>.md`: each defect as `path:line: what is wrong, what correct looks like`, and the failing output tail from the digest.
+1. Use the reviewer's draft, `.git/execute-plan/<plan-name>/fix-t<n>-<k>.md`, or fill `prompts/fixup.md` into that path yourself: each defect as `path:line: what is wrong, what correct looks like`, and the failing output tail from the digest.
 2. `worker.py run --plan ... --task Tn --worktree ... --session <session from result.json> --message <file> --run-id <plan>-t<n>-fix<k>`. Round 2 adds `--model <escalation model>`.
-3. Review again from the new digest. After 2 rounds, or when the remaining fix is a few lines, fix it yourself in the task worktree and `worker.py check`.
+3. Review again from the new digest: `worker.py review` picks up the fix-up run. After 2 rounds, or when the remaining fix is a few lines, fix it yourself in the task worktree and `worker.py check`.
 
 ## Stage 5: Integrate
 

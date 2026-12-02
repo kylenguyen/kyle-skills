@@ -9,6 +9,7 @@ Usage:
   worker.py check    --plan P --task Tn --worktree DIR [--base REF] [--also T1,T2] [--suite]
                      [--run-id ID]
   worker.py baseline --plan P --worktree DIR
+  worker.py review   --plan P --task Tn --worktree DIR [--model M] [--from-run ID] [--timeout SEC]
   worker.py land     --plan P --task Tn --worktree DIR [--body FILE] [--trailer LINE]...
                      [--keep-conflict] [--accept-check] [--skip-gate] [--keep-worktree] [--no-setup]
 
@@ -22,6 +23,10 @@ check    measures DIR against the task without an agent: commits and diff since 
 baseline runs the plan's typecheck, lint and whole suite in DIR and records the exit codes, so
          later --suite results can tell new failures from old ones.
 
+review   first-pass review on DeepSeek Pro (read-only opencode session): gives it the task
+         section, the latest run's digest and report, and the diff; prints its verdict (ACCEPT,
+         FIXUP or ESCALATE), its defects, a filled fix-up draft for FIXUP, and why Opus must still
+         read the diff, if it must.
 land     integrates an accepted task: rebases DIR onto the feature branch, squashes to one
          `Tn: <title>` commit with the Plan trailer, re-runs the install command, measures with
          every merged task's verify and the whole suite, fast-forwards the feature branch in its
@@ -387,6 +392,39 @@ def cmd_check(args):
     print(digest(res))
 
 
+def run_opencode(prompt, wt, model, config, title, timeout, rdir, session=None):
+    """Run opencode headless in wt. Returns (agent info from the transcript, changed other checkouts)."""
+    cmd = ["opencode", "run", "--standalone", "--auto", "--format", "json", "--archived",
+           "--model", model, "--title", title]
+    if session:
+        cmd += ["--session", session]
+    cmd.append(prompt)
+    # opencode takes its project directory from $PWD, not the process cwd.
+    env = dict(os.environ, OPENCODE_CONFIG=config, OPENCODE_DISABLE_AUTOUPDATE="1", PWD=wt)
+    others_before = other_checkouts(wt)
+    transcript = os.path.join(rdir, "transcript.jsonl")
+    t0 = time.time()
+    timed_out = False
+    with open(transcript, "w") as out, open(os.path.join(rdir, "stderr.log"), "w") as err:
+        p = subprocess.Popen(cmd, cwd=wt, stdout=out, stderr=err, stdin=subprocess.DEVNULL,
+                             env=env, start_new_session=True)
+        try:
+            code = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            os.killpg(p.pid, signal.SIGTERM)
+            try:
+                p.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+            code = 124
+    escaped = [p for p, state in other_checkouts(wt).items() if others_before.get(p) != state]
+    agent = parse_transcript(transcript)
+    agent.update({"exit": code, "seconds": round(time.time() - t0), "timed_out": timed_out})
+    return agent, escaped
+
+
 def cmd_run(args):
     plan, task, wt, base, also = load_task(args)
     if not shutil.which("opencode"):
@@ -415,34 +453,9 @@ def cmd_run(args):
             print(digest(res) + "\n  setup failed:\n" + "\n".join("        | " + l for l in tail(out).splitlines()))
             return
 
-    cmd = ["opencode", "run", "--standalone", "--auto", "--format", "json", "--archived",
-           "--model", model, "--title", f"{plan['name']} {task['id']}"]
-    if args.session:
-        cmd += ["--session", args.session]
-    cmd.append(prompt)
-    # opencode takes its project directory from $PWD, not the process cwd.
-    env = dict(os.environ, OPENCODE_CONFIG=OPENCODE_CONFIG, OPENCODE_DISABLE_AUTOUPDATE="1", PWD=wt)
-    others_before = other_checkouts(wt)
-    transcript = os.path.join(rdir, "transcript.jsonl")
-    t0 = time.time()
-    timed_out = False
-    with open(transcript, "w") as out, open(os.path.join(rdir, "stderr.log"), "w") as err:
-        p = subprocess.Popen(cmd, cwd=wt, stdout=out, stderr=err, stdin=subprocess.DEVNULL,
-                             env=env, start_new_session=True)
-        try:
-            code = p.wait(timeout=args.timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            os.killpg(p.pid, signal.SIGTERM)
-            try:
-                p.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                os.killpg(p.pid, signal.SIGKILL)
-                p.wait()
-            code = 124
-    escaped = [p for p, state in other_checkouts(wt).items() if others_before.get(p) != state]
-    agent = parse_transcript(transcript)
-    agent.update({"exit": code, "seconds": round(time.time() - t0), "timed_out": timed_out})
+    agent, escaped = run_opencode(prompt, wt, model, OPENCODE_CONFIG, f"{plan['name']} {task['id']}",
+                                  args.timeout, rdir, args.session)
+    code, timed_out = agent["exit"], agent["timed_out"]
     with open(os.path.join(rdir, "report.md"), "w") as f:
         f.write(agent["report"])
     res["agent"] = {k: v for k, v in agent.items() if k != "report"}
@@ -628,6 +641,160 @@ def cmd_land(args):
     print(f"  results: {rdir}")
 
 
+REVIEW_BRIEF = os.path.join(SKILL_DIR, "prompts", "review-brief.md")
+FIXUP_TEMPLATE = os.path.join(SKILL_DIR, "prompts", "fixup.md")
+REVIEWER_CONFIG = os.path.join(SKILL_DIR, "config", "opencode-reviewer.json")
+REVIEW_MODEL = os.environ.get("EXECUTE_PLAN_REVIEW_MODEL", "opencode-go/deepseek-v4-pro")
+REVIEW_TIMEOUT = 900
+REVIEW_MAX_DIFF = 120_000
+
+
+def latest_run(wt, plan, task):
+    """Run id of the task's most recent measured run (worker, fix-up, conflict or check)."""
+    root = os.path.dirname(state_path(wt, plan["name"]))
+    pat = re.compile(rf"^{re.escape(plan['name'])}-{task['id'].lower()}(-fix\d+|-conflict\d+|-check)?$")
+    runs = [d for d in os.listdir(root) if pat.match(d) and os.path.isfile(os.path.join(root, d, "result.json"))]
+    if not runs:
+        return None
+    return max(runs, key=lambda d: os.path.getmtime(os.path.join(root, d, "result.json")))
+
+
+def parse_review(text):
+    verdict = None
+    defects, risks, reason = [], [], ""
+    for line in text.splitlines():
+        line = line.strip().strip("`*").strip()
+        m = re.match(r"^(VERDICT|DEFECT|RISK|REASON):\s*(.*)$", line)
+        if not m:
+            continue
+        key, val = m.group(1), m.group(2).strip()
+        if key == "VERDICT":
+            v = re.match(r"(ACCEPT|FIXUP|ESCALATE)\b", val.upper())
+            verdict = v.group(1) if v else verdict
+        elif key == "DEFECT" and val and val.lower() != "none":
+            defects.append(val)
+        elif key == "RISK" and val and val.lower() != "none":
+            risks.append(val)
+        elif key == "REASON":
+            reason = val
+    return verdict, defects, risks, reason
+
+
+def fixup_draft(wt, plan, task, measured, defects):
+    """Fill prompts/fixup.md with the reviewer's defects. Returns its path."""
+    root = os.path.dirname(state_path(wt, plan["name"]))
+    pat = re.compile(rf"^{re.escape(plan['name'])}-{task['id'].lower()}-fix(\d+)$")
+    rounds = [int(m.group(1)) for d in os.listdir(root) for m in [pat.match(d)] if m]
+    k = max(rounds, default=0) + 1
+    m = measured.get("measure") or {}
+    failing = [f"$ {r['cmd']}  (exit {r['exit']})\n{r['tail']}"
+               for r in m.get("verify", []) + m.get("suite", []) if r["verdict"] == "fail"]
+    values = {"ROUND": str(k), "TASK_ID": task["id"], "TITLE": task["title"], "PLAN_NAME": plan["name"],
+              "DEFECTS": "\n".join(defects), "FAILING_OUTPUT": "\n\n".join(failing) or "None"}
+    text = re.sub(r"\{([A-Z_]+)(?::[^}]*)?\}", lambda mm: values.get(mm.group(1), mm.group(0)),
+                  open(FIXUP_TEMPLATE).read())
+    path = os.path.join(root, f"fix-{task['id'].lower()}-{k}.md")
+    with open(path, "w") as f:
+        f.write(text)
+    return path
+
+
+def opus_reasons(task, measured, verdict, risks):
+    m = measured.get("measure") or {}
+    why = []
+    if task.get("review") == "opus":
+        why.append("plan marks it review: opus")
+    if verdict in (None, "ESCALATE"):
+        why.append("reviewer escalated" if verdict else "reviewer gave no verdict")
+    serious = [f.split(":")[0] for f in m.get("flags", [])
+               if not f.startswith(("commit_message", "uncommitted_changes"))]
+    if any(f.startswith(("ESCAPED", "tool_paths_outside_worktree")) for f in serious):
+        why.append("flags: " + ", ".join(serious))
+    elif verdict == "ACCEPT":
+        # A FIXUP's defects go back to the worker and get re-measured; an ACCEPT that disagrees
+        # with the measurement is the case to check.
+        if m.get("verify_overall") != "pass":
+            why.append(f"accepted with verify={m.get('verify_summary', 'none')}")
+        if serious:
+            why.append("accepted with flags: " + ", ".join(serious))
+    if task.get("gate"):
+        why.append("gated task: run its gate")
+    return why
+
+
+def cmd_review(args):
+    plan, task, wt, base, _ = load_task(args)
+    if not shutil.which("opencode"):
+        die("opencode not on PATH")
+    src = args.from_run or latest_run(wt, plan, task)
+    if not src:
+        die(f"no measured run for {task['id']}; run or check it first")
+    root = os.path.dirname(state_path(wt, plan["name"]))
+    measured = json.load(open(os.path.join(root, src, "result.json")))
+    head = git(wt, "rev-parse", "HEAD").strip()
+    mhead = (measured.get("measure") or {}).get("head")
+    if mhead != head:
+        die(f"HEAD {head[:10]} moved since run {src} measured {str(mhead)[:10]}; run `worker.py check` first")
+    start = measured["measure"]["start"]
+    rid = args.run_id or f"{plan['name']}-{task['id'].lower()}-review"
+    rdir = run_dir(wt, plan["name"], rid)
+    model = args.model or REVIEW_MODEL
+    res = {"task": task["id"], "run_id": rid, "run_dir": rdir, "model": model, "reviewed_run": src,
+           "head": head}
+
+    diff = git(wt, "diff", "--find-renames", f"{start}..HEAD")
+    report_path = os.path.join(root, src, "report.md")
+    report = open(report_path).read().strip() if os.path.isfile(report_path) else ""
+    values = {"TASK_ID": task["id"], "TITLE": task["title"], "DIGEST": digest(measured),
+              "REPORT": report or "(none)", "TASK_SECTION": task["section"],
+              "SHARED_CONTEXT": plan["shared_context"], "START": start[:10], "DIFF": diff}
+    prompt = re.sub(r"<<([A-Z_]+)>>", lambda m: values.get(m.group(1), m.group(0)), open(REVIEW_BRIEF).read())
+    with open(os.path.join(rdir, "prompt.md"), "w") as f:
+        f.write(prompt)
+
+    if len(diff) > REVIEW_MAX_DIFF:
+        verdict, defects, risks, reason = "ESCALATE", [], [], f"diff is {len(diff)} chars, too large to review"
+        res["status"] = "skipped"
+    else:
+        before = git(wt, "status", "--porcelain")
+        agent, escaped = run_opencode(prompt, wt, model, REVIEWER_CONFIG, f"{plan['name']} {task['id']} review",
+                                      args.timeout, rdir)
+        with open(os.path.join(rdir, "review.md"), "w") as f:
+            f.write(agent["report"])
+        verdict, defects, risks, reason = parse_review(agent["report"])
+        res["agent"] = {k: v for k, v in agent.items() if k not in ("report", "abs_paths")}
+        res["status"] = "timeout" if agent["timed_out"] else ("agent_error" if agent["exit"] else "finished")
+        changed = escaped + (["task worktree"] if git(wt, "rev-parse", "HEAD").strip() != head
+                             or git(wt, "status", "--porcelain") != before else [])
+        if changed:
+            verdict = "ESCALATE"
+            risks.insert(0, "reviewer changed files in: " + ", ".join(changed) + " (inspect before landing)")
+    if verdict == "FIXUP" and not defects:
+        verdict, reason = "ESCALATE", "FIXUP with no DEFECT lines: " + reason
+    res.update(verdict=verdict, defects=defects, risks=risks, reason=reason)
+    if verdict == "FIXUP":
+        res["fixup_draft"] = fixup_draft(wt, plan, task, measured, defects)
+    res["opus_must_read_diff"] = opus_reasons(task, measured, verdict, risks)
+    json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
+
+    head_line = (f"{task['id']} review={verdict or 'NONE'} defects={len(defects)} risks={len(risks)}"
+                 f" of={src} model={model}")
+    if res.get("agent"):
+        a = res["agent"]
+        head_line += f" tokens={a['tokens']['input']}in/{a['tokens']['output']}out time={a['seconds']}s"
+    print(head_line)
+    print(f"  reason: {reason or '(none given)'}")
+    for d in defects:
+        print(f"  defect: {d}")
+    for r in risks:
+        print(f"  risk: {r}")
+    if res.get("fixup_draft"):
+        print(f"  fix-up draft: {res['fixup_draft']}")
+    if res["opus_must_read_diff"]:
+        print("  opus: read the full diff (" + "; ".join(res["opus_must_read_diff"]) + ")")
+    print(f"  results: {rdir}")
+
+
 def cmd_baseline(args):
     plan = planlib.parse_plan(args.plan)
     wt = os.path.abspath(args.worktree)
@@ -725,6 +892,12 @@ def main():
     c = sub.add_parser("check")
     common(c)
 
+    v = sub.add_parser("review")
+    common(v)
+    v.add_argument("--model")
+    v.add_argument("--timeout", type=int, default=REVIEW_TIMEOUT)
+    v.add_argument("--from-run")
+
     l = sub.add_parser("land")
     common(l)
     l.add_argument("--body")
@@ -741,7 +914,7 @@ def main():
 
     args = ap.parse_args()
     {"doctor": cmd_doctor, "run": cmd_run, "check": cmd_check, "baseline": cmd_baseline,
-     "land": cmd_land}[args.cmd](args)
+     "land": cmd_land, "review": cmd_review}[args.cmd](args)
 
 
 if __name__ == "__main__":

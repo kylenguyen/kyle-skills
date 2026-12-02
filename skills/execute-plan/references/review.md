@@ -1,6 +1,6 @@
 # Reviewing a task
 
-Review answers one question: does the diff do exactly what the task section says, with tests that would catch it being wrong? The digest settles the mechanical part; your reading settles the rest.
+Review answers one question: does the diff do exactly what the task section says, with tests that would catch it being wrong? The digest settles the mechanical part; the DeepSeek Pro reviewer (`worker.py review`) reads every diff first, and you read it yourself when the review prints an `opus:` line. This file is for that reading.
 
 ## Status
 
