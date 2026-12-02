@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Lint a build-plan plan.md: required task fields, unique ids, dependency graph,
-# overview table, executor values, file lists. Prints the parallel waves.
+# overview table, executor values, file lists, and the backticked code pointers in plan.md
+# and its sibling docs (`path:12`, `path:12-30`, `:40-52` after a path on the same line,
+# `path::name`). Prints the parallel waves.
+# A `:N` pointer after a path that is not a file in the repo is skipped.
 #
 # Usage: check-plan.sh <path/to/plan.md> [--table]
 #   --table  print the Task overview table rows instead of the report
@@ -20,6 +23,68 @@ mode=${2:-report}
 
 plan_dir=$(cd "$(dirname "$plan")" && pwd)
 root=$(cd "$plan_dir" && git rev-parse --show-toplevel 2>/dev/null || echo "$plan_dir")
+
+# Code pointers: the file must exist (unless a task creates it), the lines must be in range,
+# and a `path::name` symbol must appear in the file (a warning, since a task may add it).
+created=$(grep '^- files:' "$plan" | grep -oE '`[^`]+` *\(new\)' | sed -E 's/^`([^`]+)`.*/\1/' || true)
+ptr_prog='
+FNR == 1 { fence = 0 }
+/^[ \t]*```/ { fence = !fence; next }
+fence { next }
+{
+  last = ""; s = $0
+  while (match(s, /`[^`]+`/)) {
+    t = substr(s, RSTART + 1, RLENGTH - 2); s = substr(s, RSTART + RLENGTH)
+    if (t ~ /^[A-Za-z0-9_.\/-]+\.[A-Za-z0-9]+::[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*$/) {
+      p = substr(t, 1, index(t, "::") - 1); n = substr(t, index(t, "::") + 2); sub(/.*::/, "", n)
+      print "sym\t" FILENAME "\t" FNR "\t" p "\t" n "\t" t; last = p
+    } else if (t ~ /^[A-Za-z0-9_.\/-]+\.[A-Za-z0-9]+:[0-9]+(-[0-9]+)?$/) {
+      p = substr(t, 1, index(t, ":") - 1); r = substr(t, index(t, ":") + 1)
+      print "line\t" FILENAME "\t" FNR "\t" p "\t" r "\t" t; last = p
+    } else if (t ~ /^:[0-9]+(-[0-9]+)?$/) {
+      if (last != "") print "rel\t" FILENAME "\t" FNR "\t" last "\t" substr(t, 2) "\t" t
+    } else if (t ~ /^[A-Za-z0-9_.\/-]*\/[A-Za-z0-9_.-]+\.[A-Za-z0-9]+$/) {
+      last = t
+    }
+  }
+}'
+ptr_errors=""; ptr_warnings=""
+if [ "$mode" = report ]; then
+  docs=$plan
+  for d in "$plan_dir"/*.md; do
+    [ "$d" -ef "$plan" ] || [ "$(basename "$d")" = execution.md ] || docs="$docs $d"
+  done
+  tab=$(printf '\t')
+  # shellcheck disable=SC2086
+  ptrs=$(awk "$ptr_prog" $docs)
+  while IFS="$tab" read -r kind doc ln p arg tok; do
+    [ -n "$kind" ] || continue
+    where="$(basename "$doc"):$ln: \`$tok\`"
+    if printf '%s\n' "$created" | grep -qxF "$p"; then continue; fi
+    f="$root/$p"
+    if [ ! -f "$f" ]; then
+      # `:N` after a path that is not a repo file (a work-dir or output path) is not a code pointer.
+      [ "$kind" = rel ] && continue
+      ptr_errors="$ptr_errors$where: $p does not exist and no task marks it (new)
+"
+      continue
+    fi
+    if [ "$kind" = sym ]; then
+      grep -qw -- "$arg" "$f" || ptr_warnings="$ptr_warnings$where: $arg not found in $p (fine only if a task adds it)
+"
+      continue
+    fi
+    a=${arg%%-*}; b=${arg#*-}
+    n=$(awk 'END { print NR }' "$f")
+    if [ "$a" -lt 1 ] || [ "$b" -lt "$a" ] || [ "$b" -gt "$n" ]; then
+      ptr_errors="$ptr_errors$where: lines $arg out of range ($p has $n lines)
+"
+    fi
+  done <<EOF_PTRS
+$ptrs
+EOF_PTRS
+fi
+export PTR_ERRORS="$ptr_errors" PTR_WARNINGS="$ptr_warnings"
 
 prog='
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
@@ -187,6 +252,10 @@ END {
     for (i = 1; i <= nt; i++) if (wave[order[i]] == w) line = line " " order[i]
     print "Wave " w ":" line
   }
+  np = split(ENVIRON["PTR_WARNINGS"], pw, "\n")
+  for (i = 1; i <= np; i++) if (pw[i] != "") warn("pointer " pw[i])
+  np = split(ENVIRON["PTR_ERRORS"], pe, "\n")
+  for (i = 1; i <= np; i++) if (pe[i] != "") err("pointer " pe[i])
   for (i = 1; i <= nw; i++) print "WARN  " warnings[i]
   for (i = 1; i <= ne; i++) print "ERROR " errors[i]
   print (ne > 0) ? "FAIL: " ne " error(s), " nw " warning(s)" : "OK: 0 errors, " nw " warning(s)"

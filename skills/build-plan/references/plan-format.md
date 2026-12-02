@@ -38,7 +38,7 @@ Everything every task needs, nothing only one task needs (that goes in the task)
 | `review` | no | `opus`: the orchestrator reads the full diff itself, not just the DeepSeek reviewer's verdict. For auth, payments, data migrations, concurrency, or any task where a subtle bug is expensive |
 | `files` | yes | One line of backticked paths, comma separated. Add ` (new)` after a path the task creates. Globs allowed. Every file the task may change, tests included; the orchestrator rejects diffs outside it |
 | `read_first` | no | Supporting docs or sections the worker must read, as paths (`docs/<plan>/interfaces.md#orders`). Keep it short; each costs worker context |
-| `context` | yes | Interfaces consumed and produced, written as code; existing code to change or copy, with file:line; constants, names and messages to use verbatim |
+| `context` | yes | Interfaces consumed and produced, written as code; existing code to change or copy, with file:line in backticks (`src/a.py:12-30`, or `:40-52` after a path on the same line) so the checker can verify it; constants, names and messages to use verbatim |
 | `steps` | yes | Numbered. One action each, naming the file, function and behaviour |
 | `test_cases` | yes | The tests to add: name, setup or input, expected result. `none: <reason>` only when the task has no behaviour to test (pure config, a type-only change covered by typecheck) |
 | `acceptance` | yes | Observable outcomes the orchestrator checks against the diff and the command output |

@@ -90,7 +90,12 @@ Read `references/plan-format.md` for the field rules and `references/writing-for
 
 ## Stage 6: Write and check
 
-1. Write `plan.md` from `templates/plan.md` and `execution.md` from `templates/execution.md`, filling every `{PLACEHOLDER}`. Write the supporting docs.
+1. Write `plan.md` from `templates/plan.md`, filling every `{PLACEHOLDER}`, and write the supporting docs. Write `execution.md` with the script, without reading `templates/execution.md`: it takes the plan name, title, base branch and worker model from `plan.md`'s header. Put repo-specific runbook notes (environment exports, slow suites, costly live checks) in a file and pass it as `--notes`; they land under `## Repo notes`.
+
+   ```bash
+   python3 <this skill's directory>/scripts/fill-execution.py docs/<plan-name>/plan.md --worktree-root <dir> [--max-parallel 3] [--notes <file>]
+   ```
+
 2. Run the checker and fix every ERROR. Paste its `--table` output into the Task overview section.
 
    ```bash
@@ -98,9 +103,23 @@ Read `references/plan-format.md` for the field rules and `references/writing-for
    bash <this skill's directory>/scripts/check-plan.sh docs/<plan-name>/plan.md --table
    ```
 
-   It checks required fields, unique ids, unknown or cyclic dependencies, the overview table, executor values, file counts and listed files that don't exist yet and aren't marked `(new)`, and prints the parallel waves.
-3. Cold-read review. Skip it for plans of 2 tasks or fewer. Otherwise group the tasks marked `worker` into batches of up to 5 and launch one sub-agent per batch, in parallel, with `model: haiku` (a stand-in for a cheap, literal reader) and the prompt in `prompts/cold-reader.md`, filling `{PLAN_DIR}` (absolute path to the folder), `{TASK_IDS}` and `{WORKER_MODEL}`. Fix every blocking question it reports in the plan, not in chat, then re-run the checker.
+   It checks required fields, unique ids, unknown or cyclic dependencies, the overview table, executor values, file counts and listed files that don't exist yet and aren't marked `(new)`, and prints the parallel waves. It also checks every backticked code pointer in `plan.md` and its sibling docs: `path:12` and `path:12-30` must name an existing file and lines in range, `:40` uses the last path on the same line, and `path::name` must find `name` in the file (a warning, since a task may add it). Don't re-read files to spot-check pointers; fix what it flags. It can't tell whether an in-range pointer is the right one.
+3. Cold-read review. Skip it for plans of 2 tasks or fewer. Otherwise run the worker model itself as the reader, read-only through opencode, one session per batch of up to 5 `worker` tasks, all batches in parallel (allow about 10 minutes):
+
+   ```bash
+   python3 <this skill's directory>/scripts/cold-read.py docs/<plan-name>/plan.md [--tasks T2,T5]
+   ```
+
+   It fills `prompts/cold-reader.md`, prints each batch's report and a per-task verdict summary, and costs no Claude usage. Fix every blocking question in the plan, not in chat, then re-run the checker, then re-run `cold-read.py --tasks` on the tasks that had blocking questions to confirm the fixes. If the script exits 1 (opencode missing, auth or quota error, timeout), fall back for the failed batches: one sub-agent per batch with `model: haiku` and the same prompt, filling `{PLAN_DIR}` (absolute path to the folder), `{TASK_IDS}` and `{WORKER_MODEL}`.
 4. Re-read `plan.md` once yourself as the orchestrator: could you run it from `execution.md` alone, tomorrow, with this conversation gone?
+
+## Keeping Opus context small
+
+Every call you make re-reads the whole conversation, so the number of calls costs as much as the size of what you read.
+
+- Issue independent reads and commands together, in one parallel batch, not one per turn.
+- Apply every fix from one checker or cold-read round in a single edit script, and chain the checker after it in the same command (`python3 fix.py && bash check-plan.sh ...`), not a separate call per fix.
+- Don't read a file you only pass to a script (`templates/execution.md`, `prompts/cold-reader.md`).
 
 ## Stage 7: Update mode
 
@@ -124,4 +143,4 @@ Use this instead of a fresh write when the plan already exists.
 
 ## What this skill can and cannot conclude
 
-The checker proves the plan is well formed: fields present, dependency graph sound, waves computed. The cold-read review shows that a cheap model reading one task alone finds no blocking gap. Neither proves the design is right or the verify commands are complete: verify commands were seen to run on the base branch, but a task's new tests exist only once it is implemented. Assumptions listed in the plan are untested until the user confirms them.
+The checker proves the plan is well formed: fields present, dependency graph sound, waves computed. The pointer check shows each code pointer names a real file and lines in range, not that it points at the right code. The cold-read review shows that the worker model, reading one task alone, finds no blocking gap. Neither proves the design is right or the verify commands are complete: verify commands were seen to run on the base branch, but a task's new tests exist only once it is implemented. Assumptions listed in the plan are untested until the user confirms them.
