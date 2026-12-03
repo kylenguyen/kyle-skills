@@ -17,7 +17,7 @@ You are implementing one task in the git repository in your current working dire
    git add <<FILES_SPACE_SEPARATED>>
    git commit -m "<<TASK_ID>>: <<TITLE>>" -m "<one line: why this change>" -m "Plan: {plan-name}"
    ```
-10. Stop once the acceptance criteria are met.
+10. Stop once every verify command passes and the commit is made.
 
 ## Report
 

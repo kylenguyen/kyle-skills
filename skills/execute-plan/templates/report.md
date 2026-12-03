@@ -10,7 +10,7 @@
 |---|---|---|---|---|---|---|---|
 | T1 | worker | merged | `abc1234` | 1 | 0 | none | |
 
-Status: merged, blocked or skipped. Conflict: none, orchestrator or worker.
+Status: merged, blocked or skipped. Conflict: none, or the number of reruns from a new feature tip.
 
 ## End-to-end verification
 

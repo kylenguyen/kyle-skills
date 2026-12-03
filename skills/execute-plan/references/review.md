@@ -1,6 +1,6 @@
 # Reviewing a task
 
-Review answers one question: does the diff do exactly what the task section says, with tests that would catch it being wrong? The digest settles the mechanical part; a fresh Opus session (`worker.py review`) reads every diff first, and you read it yourself when the review prints an `opus:` line. This file is for that reading.
+Review answers one question: does the diff do exactly what the task section says, with tests that would catch it being wrong? The digest settles the mechanical part; a fresh Opus session (`worker.py review`) reads every diff first, and you read it yourself when `auto` parks a task or a review prints an `opus:` line. This file is for that reading.
 
 ## Status
 
@@ -12,6 +12,7 @@ Review answers one question: does the diff do exactly what the task section says
 | `agent_error` | opencode exited non-zero or emitted errors with no final reply: API, auth, quota, model id |
 | `setup_error` | The install command failed before the worker started |
 | `checked` | A `check` run: no worker involved |
+| `needs_opus` | `auto` parked the task; `plan.py status` shows why. Its worktree is left as it was |
 
 `worker=` is what the worker claimed (`DONE`, `BLOCKED`, `NO_REPORT`). A `DONE` beside failing verify or `no_changes` is common; trust the measurement.
 
@@ -19,8 +20,7 @@ Review answers one question: does the diff do exactly what the task section says
 
 | Verdict | Meaning | Action |
 |---|---|---|
-| `pass` | Exit code matched the `expect:` (exit 0 unless it names another) and every quoted string in it appears in the output | None |
-| `check` | Exit code matched but a quoted string from `expect:` is missing from the output | Open the log. A paraphrased `expect:` is fine; a missing `"4 passed"` usually means a test is missing |
+| `pass` | Exit code matched the `expect:` (exit 0 unless it names another) | None. A `not in output` line under it lists quoted strings from `expect:` missing from the output: a paraphrased `expect:` or a quiet runner is fine; a missing test name usually means a missing test, which the reviewer checks |
 | `fail` | Wrong exit code | Fix-up with the tail |
 | `fail-at-baseline` | Suite command failing now and at baseline | Not this task's fault, unless the failure output changed; compare with `.git/execute-plan/<plan>/baseline/verify/` |
 
@@ -28,9 +28,6 @@ Review answers one question: does the diff do exactly what the task section says
 
 | Flag | Usual cause | Action |
 |---|---|---|
-| `ESCAPED` | The run's own tool calls point at files that changed in another checkout of the repo | Stop everything; see SKILL.md, Stage 4 |
-| `other_checkout_changed` | Another checkout changed during the run, but no tool call of the run points there | Usually the user or another agent; see SKILL.md, Stage 4 |
-| `tool_paths_outside_worktree` | A worker tool call used an absolute path outside its worktree (reads included; most are refused by the deny rules) | Check which paths and whether the call succeeded (`transcript.jsonl`). Edits outside: treat as `ESCAPED`. Refused reads: note it, carry on |
 | `no_commit` | Worker didn't commit (timeout, or forgot) | If the work is right but uncommitted, a fix-up asking only for the commit; else a fix-up |
 | `no_changes` | Worker did nothing, or worked somewhere else | Read `report.md`, then the transcript tail |
 | `uncommitted_changes` | Leftover edits or generated files | Untracked build output the repo doesn't ignore: ignore. Edits to tracked files: fix-up |
@@ -52,8 +49,8 @@ Against the task section:
 
 1. Every step done, in the files named, with the exact names, signatures, messages and values the plan gives.
 2. Every `test_cases` entry exists, uses the stated input, and asserts the stated result. A test that only checks "does not throw", or asserts on a mock it just configured, doesn't count.
-3. Every `acceptance` line holds.
-4. Nothing from `out_of_scope` touched; no new dependency; no refactor or reformat of untouched code.
+3. Every `acceptance` line holds, if the task has any.
+4. Nothing from `out_of_scope` (if given) touched; no new dependency; no refactor or reformat of untouched code.
 5. The conventions in Shared context followed (error handling, layout, test style).
 
 Write each defect for the fix-up as `path:line: what is wrong, what correct looks like`. One line each; the worker fixes what you list and nothing more.

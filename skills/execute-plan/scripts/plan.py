@@ -3,12 +3,9 @@
 
 Usage:
   plan.py info   <plan.md> [T<n>]                       JSON for the plan, or for one task
-  plan.py brief  <plan.md> T<n> [--notes FILE] [--out FILE]
-                                                        Fill the worker brief for one task
-  plan.py status <plan.md> [--branch REF]               Done / ready / waiting tasks, from git
-  plan.py resume <plan.md> [--branch REF]               Short handoff for a fresh orchestrator session:
-                                                        status, in-flight tasks with their last run and
-                                                        review, ready tasks, Gotchas, notes, handoff.md
+  plan.py brief  <plan.md> T<n> [--out FILE]            Fill the worker brief for one task
+  plan.py status <plan.md> [--branch REF]               Done / in flight / ready / waiting tasks: done from
+                                                        git, in flight from state.json (status and reason)
 
 Exit codes: 0 ok, 1 plan or task problem, 2 bad usage.
 """
@@ -19,7 +16,7 @@ import subprocess
 import sys
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FALLBACK_BRIEF = os.path.join(SKILL_DIR, "prompts", "worker-brief.md")
+WORKER_BRIEF = os.path.join(SKILL_DIR, "prompts", "worker-brief.md")
 BRIEF_WARN_BYTES = 80_000
 
 SHARED_COMMANDS = {
@@ -140,14 +137,19 @@ def parse_test_names(value):
 def parse_plan(path):
     text = read(path)
     plan = {"path": os.path.abspath(path), "dir": os.path.dirname(os.path.abspath(path))}
-    for key, label in (("name", "Plan"), ("base", "Base branch"),
-                       ("feature_branch", "Feature branch"), ("worker_model", "Worker model")):
+    for key, label in (("name", "Plan"), ("base", "Base branch"), ("feature_branch", "Feature branch"),
+                       ("worker_model", "Worker model"), ("max_parallel", "Max parallel")):
         m = re.search(rf"^- {label}: `([^`]+)`", text, re.M)
         plan[key] = m.group(1) if m else None
     if not plan["name"]:
         plan["name"] = os.path.basename(plan["dir"])
     if not plan["feature_branch"]:
         plan["feature_branch"] = f"feature/{plan['name']}"
+
+    try:
+        plan["max_parallel"] = int(plan["max_parallel"])
+    except (TypeError, ValueError):
+        plan["max_parallel"] = 3
 
     top = dict(sections(text, 2))
     shared = top.get("Shared context")
@@ -259,22 +261,10 @@ def read_first_material(plan, task):
     return parts, missing
 
 
-def brief_template(plan):
-    exe = os.path.join(plan["dir"], "execution.md")
-    if os.path.isfile(exe):
-        m = re.search(r"^## 6\. Worker brief.*?^````markdown\n(.*?)^````\s*$", read(exe), re.S | re.M)
-        if m:
-            return m.group(1), exe
-    return read(FALLBACK_BRIEF), FALLBACK_BRIEF
-
-
-def fill_brief(plan, task, notes):
-    template, source = brief_template(plan)
+def fill_brief(plan, task):
+    template = read(WORKER_BRIEF)
     files = [f["path"] for f in task["files"]]
     section = task["section"]
-    if notes:
-        section += ("\n\n#### Changes from upstream tasks during this run\n\n"
-                    "These override anything above that disagrees.\n\n" + notes.strip())
     values = {
         "TASK_ID": task["id"],
         "TITLE": task["title"],
@@ -293,7 +283,7 @@ def fill_brief(plan, task, notes):
     out = out.replace("{plan-name}", plan["name"])
     left = sorted(set(re.findall(r"<<[A-Z_]+[^>]*>>", out)))
     if left:
-        die(f"unfilled placeholders in brief from {source}: {', '.join(left)}")
+        die(f"unfilled placeholders in brief from {WORKER_BRIEF}: {', '.join(left)}")
 
     material, missing = read_first_material(plan, task)
     if missing:
@@ -301,7 +291,7 @@ def fill_brief(plan, task, notes):
     if material:
         out = out.rstrip() + ("\n\n---\n\n## Reference material (the task's read_first, inlined)\n\n"
                               + "\n".join(material))
-    return out, source
+    return out
 
 
 def done_tasks(plan, branch):
@@ -328,119 +318,8 @@ def state_dir(plan):
     return os.path.join(common, "execute-plan", plan["name"])
 
 
-def gotchas(shared):
-    out, on = [], False
-    for line in shared.splitlines():
-        if re.match(r"^- Gotchas:", line):
-            on = True
-        elif on and re.match(r"^- ", line):
-            break
-        elif on and line.strip():
-            out.append(line)
-    return out
-
-
-def last_result(sdir, plan, tid, kinds):
-    pat = re.compile(rf"^{re.escape(plan['name'])}-{tid.lower()}{kinds}$")
-    best = None
-    for d in os.listdir(sdir) if os.path.isdir(sdir) else []:
-        p = os.path.join(sdir, d, "result.json")
-        if pat.match(d) and os.path.isfile(p) and (best is None or os.path.getmtime(p) > os.path.getmtime(best)):
-            best = p
-    if not best:
-        return None
-    try:
-        with open(best) as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
-def task_worktrees(plan):
-    try:
-        out = subprocess.check_output(["git", "-C", plan["dir"], "worktree", "list", "--porcelain"], text=True)
-    except subprocess.CalledProcessError:
-        return {}
-    found, path = {}, None
-    for line in out.splitlines():
-        if line.startswith("worktree "):
-            path = line[9:]
-        elif line == f"branch refs/heads/{plan['feature_branch']}":
-            found["integration"] = path
-        elif line.startswith("branch ") and path:
-            m = re.search(r"-t0*(\d+)$", line[7:], re.I)
-            if m:
-                found[int(m.group(1))] = path
-    return found
-
-
-def resume(plan, branch):
-    done = done_tasks(plan, branch) or set()
-    sdir = state_dir(plan) or ""
-    state = {}
-    if sdir and os.path.isfile(os.path.join(sdir, "state.json")):
-        with open(os.path.join(sdir, "state.json")) as f:
-            state = json.load(f)
-    st = state.get("tasks", {})
-    wts = task_worktrees(plan)
-    lines = [f"plan {plan['name']}, branch {branch}, integration worktree "
-             f"{state.get('integration_worktree') or wts.get('integration', '?')}: {len(done)}/{len(plan['tasks'])} merged"]
-    g = gotchas(plan["shared_context"])
-    if g:
-        lines += ["Gotchas:"] + g
-    inflight, ready, waiting = [], [], []
-    for t in plan["tasks"]:
-        tid = t["id"]
-        if tid in done:
-            continue
-        s = st.get(tid, {})
-        wt = wts.get(int(tid[1:]))
-        run = last_result(sdir, plan, tid, r"(-fix\d+|-conflict\d+|-check)?")
-        if wt or run or s.get("status") not in (None, "pending"):
-            row = [f"  {tid} {s.get('status', '?')}: {t['title']}"]
-            row.append(f"    worktree={wt or 'none'} session={s.get('session')} rounds={s.get('fixup_rounds', 0)}"
-                       f" model={s.get('model', t.get('model') or 'default')}")
-            if run:
-                m = run.get("measure") or {}
-                row.append(f"    last run {run['run_id']}: status={run.get('status')} verify={m.get('verify_summary')}"
-                           f" flags={len(m.get('flags', []))} head={str(m.get('head'))[:10]}")
-            rev = last_result(sdir, plan, tid, "-review")
-            if rev and (not run or rev.get("head") == (run.get("measure") or {}).get("head")):
-                row.append(f"    review: {rev.get('verdict')} defects={len(rev.get('defects', []))}"
-                           + (f" opus: {'; '.join(rev['opus_must_read_diff'])}" if rev.get("opus_must_read_diff") else ""))
-            for kind in ("land", "gate"):
-                r = last_result(sdir, plan, tid, f"-{kind}")
-                if r and kind == "land" and r.get("status") != "landed":
-                    row.append(f"    land: {r.get('status')}: {r.get('reason', '')}")
-                if r and kind == "gate":
-                    row.append(f"    gate: {r.get('gate_overall')} at {str(r.get('head'))[:10]}")
-            if s.get("notes"):
-                row.append(f"    notes: {s['notes']}")
-            inflight += row
-        elif all(d in done for d in t["depends_on"]):
-            tags = "".join([" gate" if t["gate"] else "", " review:opus" if t["review"] == "opus" else ""])
-            ready.append(f"  {tid} {t['executor']}{tags}: {t['title']}")
-        else:
-            waiting.append(f"  {tid} on {','.join(d for d in t['depends_on'] if d not in done)}: {t['title']}")
-    lines += ["In flight:"] + (inflight or ["  none"])
-    lines += ["Ready to launch:"] + (ready or ["  none"])
-    if waiting:
-        lines += [f"Waiting: {len(waiting)}"] + waiting
-    pending = {t["id"].lower() for t in plan["tasks"] if t["id"] not in done}
-    notes = sorted(f for f in (os.listdir(sdir) if os.path.isdir(sdir) else [])
-                   for m in [re.match(r"^(?:notes|fix)-(t\d+)", f)] if m and m.group(1) in pending)
-    if notes:
-        lines.append(f"Notes and fix-up files in {sdir}: " + ", ".join(notes))
-    hp = os.path.join(sdir, "handoff.md")
-    if os.path.isfile(hp):
-        lines += ["Handoff from the last session (handoff.md):", read(hp).rstrip()]
-    else:
-        lines.append("No handoff.md: the last session ended without a wave boundary; check git and worktrees.")
-    return "\n".join(lines)
-
-
 def main(argv):
-    if len(argv) < 3 or argv[1] not in ("info", "brief", "status", "resume"):
+    if len(argv) < 3 or argv[1] not in ("info", "brief", "status"):
         print(__doc__, file=sys.stderr)
         sys.exit(2)
     cmd, path = argv[1], argv[2]
@@ -465,43 +344,43 @@ def main(argv):
         if not rest:
             die("brief needs a task id", 2)
         task = find_task(plan, rest[0])
-        notes_file = out_file = None
-        i = 1
-        while i < len(rest):
-            if rest[i] == "--notes" and i + 1 < len(rest):
-                notes_file = rest[i + 1]; i += 2
-            elif rest[i] == "--out" and i + 1 < len(rest):
-                out_file = rest[i + 1]; i += 2
-            else:
-                die(f"unknown argument {rest[i]}", 2)
-        notes = read(notes_file) if notes_file else ""
-        text, source = fill_brief(plan, task, notes)
+        out_file = None
+        if rest[1:]:
+            if rest[1] != "--out" or len(rest) != 3:
+                die(f"unknown arguments {' '.join(rest[1:])}", 2)
+            out_file = rest[2]
+        text = fill_brief(plan, task)
         if out_file:
             os.makedirs(os.path.dirname(os.path.abspath(out_file)), exist_ok=True)
             with open(out_file, "w", encoding="utf-8") as f:
                 f.write(text)
-            print(f"brief: {out_file} ({len(text.encode())} bytes, template {source})")
+            print(f"brief: {out_file} ({len(text.encode())} bytes)")
         else:
             sys.stdout.write(text)
         if len(text.encode()) > BRIEF_WARN_BYTES:
             print(f"WARN: brief is {len(text.encode())} bytes; trim read_first or split the task",
                   file=sys.stderr)
 
-    elif cmd in ("status", "resume"):
+    elif cmd == "status":
         branch = plan["feature_branch"]
         if len(rest) >= 2 and rest[0] == "--branch":
             branch = rest[1]
-        if cmd == "resume":
-            print(resume(plan, branch))
-            return
         done = done_tasks(plan, branch)
         if done is None:
             print(f"branch {branch} not found: nothing done yet")
             done = set()
+        sdir = state_dir(plan)
+        sp = os.path.join(sdir, "state.json") if sdir else ""
+        st = json.load(open(sp)).get("tasks", {}) if sp and os.path.isfile(sp) else {}
         rows = []
         for t in plan["tasks"]:
+            s = st.get(t["id"], {})
             if t["id"] in done:
                 state = "done"
+            elif s.get("status") and s["status"] != "merged":
+                # needs_opus carries auto's reason; a land stop after that carries its own.
+                why = s.get("reason") if s["status"] == "needs_opus" else s.get("land_reason") or s.get("reason")
+                state = f"{s['status']}" + (f" ({why})" if why else "")
             elif all(d in done for d in t["depends_on"]):
                 state = "ready"
             else:
