@@ -58,7 +58,7 @@ Call both by absolute path: `<this skill's directory>/scripts/...`. Below they'r
 | `worker.py run --plan P --task Tn --worktree W [--notes F] [--also T1,T2] [--suite]` | Install, run the worker, then measure (verify, guard flags, red check). Prints a digest |
 | `worker.py run ... --session S --message F --run-id <id>` | Fix-up round in the same opencode session |
 | `worker.py check --plan P --task Tn --worktree W [--also ...] [--suite] [--no-red]` | Measure without a worker: after your own edits, for `opus` tasks |
-| `worker.py review --plan P --task Tn --worktree W [--model M] [--effort E]` | Review of the latest run in a fresh Opus session: verdict, defects, fix-up draft (Stage 4) |
+| `worker.py review --plan P --task Tn --worktree W [--model M] [--effort E] [--full]` | Review of the latest run in a fresh Opus session: verdict, defects, fix-up draft; after a fix-up, of the fix-up only (Stage 4) |
 | `worker.py gate --plan P --task Tn --worktree W` | Run a gated task's `gate:` commands (live runs, calibration, benchmarks) and list its manual steps |
 | `worker.py land --plan P --task Tn --worktree W` | Integrate an accepted task: squash, rebase, re-test, fast-forward, clean up (Stage 5) |
 | `worker.py resolve --plan P --task Tn --worktree W [--model M] [--session S]` | A worker resolves a rebase conflict; the wrapper builds its brief, continues the rebase and measures (Stage 5) |
@@ -150,7 +150,7 @@ Fix-up rounds continue the task's opencode session, so the worker keeps its cont
 
 1. Use the reviewer's draft, `.git/execute-plan/<plan-name>/fix-t<n>-<k>.md`, or fill `prompts/fixup.md` into that path yourself: each defect as `path:line: what is wrong, what correct looks like`, and the failing output tail from the digest.
 2. `worker.py run --plan ... --task Tn --worktree ... --session <session from result.json> --message <file> --run-id <plan>-t<n>-fix<k>`. Round 2 adds `--model <escalation model>`.
-3. Review again from the new digest: `worker.py review` picks up the fix-up run. After 2 rounds, or when the remaining fix is a few lines, fix it yourself in the task worktree and `worker.py check`.
+3. Review again from the new digest: `worker.py review` picks up the fix-up run. When the fix-up only added commits, the reviewer reads just the fix-up diff against the defects it sent back, plus the new digest (`scope=fixup`); a fix-up that rewrote half the diff or more gets a whole review. Pass `--full` when you want the whole diff reviewed again anyway. After 2 rounds, or when the remaining fix is a few lines, fix it yourself in the task worktree and `worker.py check`.
 
 ### Gates
 

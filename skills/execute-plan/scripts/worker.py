@@ -10,7 +10,7 @@ Usage:
                      [--run-id ID] [--no-red]
   worker.py baseline --plan P --worktree DIR
   worker.py review   --plan P --task Tn --worktree DIR [--model M] [--effort E] [--from-run ID]
-                     [--timeout SEC]
+                     [--timeout SEC] [--full]
   worker.py gate     --plan P --task Tn --worktree DIR [--timeout SEC]
   worker.py land     --plan P --task Tn --worktree DIR [--body FILE] [--trailer LINE]...
                      [--keep-conflict] [--accept-check] [--skip-gate] [--keep-worktree] [--no-setup]
@@ -34,6 +34,8 @@ review   reviews the latest run on Opus by default (`claude -p`, read-only, on t
          --model provider/model: gives it the task section, the latest run's digest and report,
          and the diff; prints its verdict (ACCEPT, FIXUP or ESCALATE), its defects, a filled
          fix-up draft for FIXUP, and why the orchestrator must still read the diff, if it must.
+         After a FIXUP whose fix-up only added commits, it reviews just the fix-up diff against the
+         defects it sent back (scope=fixup); --full, or a fix-up of half the diff or more, reviews all.
 gate     runs the task's gate: commands (live runs, calibration, benchmarks) in DIR, each with a
          per-command timeout, and lists its manual steps. The orchestrator judges the output;
          land refuses a gated task until a gate run on the current HEAD has no failure.
@@ -1025,6 +1027,7 @@ def cmd_note(args):
 
 
 REVIEW_BRIEF = os.path.join(SKILL_DIR, "prompts", "review-brief.md")
+REREVIEW_BRIEF = os.path.join(SKILL_DIR, "prompts", "rereview-brief.md")
 FIXUP_TEMPLATE = os.path.join(SKILL_DIR, "prompts", "fixup.md")
 REVIEWER_CONFIG = os.path.join(SKILL_DIR, "config", "opencode-reviewer.json")
 REVIEW_MODEL = os.environ.get("EXECUTE_PLAN_REVIEW_MODEL", "claude/opus")
@@ -1137,6 +1140,30 @@ def fixup_draft(wt, plan, task, measured, defects):
     return path
 
 
+def prior_fixup(rdir, wt, start, head):
+    """The previous review's result when this review can cover only the fix-up since it: that review
+    asked for a FIXUP of the same task base, and its HEAD is an ancestor of the current one (the fix-up
+    only added commits). None means review the whole diff."""
+    try:
+        prev = json.load(open(os.path.join(rdir, "result.json")))
+    except (json.JSONDecodeError, OSError):
+        return None
+    ph = prev.get("head")
+    if (prev.get("verdict") != "FIXUP" or not prev.get("defects") or prev.get("start") != start
+            or not ph or ph == head):
+        return None
+    if subprocess.run(["git", "-C", wt, "merge-base", "--is-ancestor", ph, head]).returncode != 0:
+        return None
+    return prev
+
+
+def flag_notes():
+    """The Flag notes section of the full review brief, for the re-review brief."""
+    text = open(REVIEW_BRIEF).read()
+    i = text.find("## Flag notes")
+    return text[i:].strip() if i >= 0 else ""
+
+
 def opus_reasons(task, measured, verdict, risks, by_claude, status="finished"):
     """Why the orchestrator must read the diff itself. With a Claude reviewer, `review: opus` is already
     met (the review ran on Opus at a higher effort)."""
@@ -1183,18 +1210,33 @@ def cmd_review(args):
     start = measured["measure"]["start"]
     rid = args.run_id or f"{plan['name']}-{task['id'].lower()}-review"
     rdir = run_dir(wt, plan["name"], rid)
+    diff = git(wt, "diff", "--find-renames", f"{start}..HEAD")
+    # After a FIXUP, review only what the fix-up changed, against the defects sent back. A fix-up that
+    # rewrites half the task or more gets a whole review again.
+    prev = None if args.full else prior_fixup(rdir, wt, start, head)
+    if prev:
+        delta = git(wt, "diff", "--find-renames", f"{prev['head']}..HEAD")
+        if len(delta) * 2 > len(diff):
+            prev = None
     res = {"task": task["id"], "run_id": rid, "run_dir": rdir, "model": model, "reviewed_run": src,
-           "head": head}
+           "head": head, "start": start, "scope": "fixup" if prev else "full"}
     if cmodel:
         res["effort"] = effort
 
-    diff = git(wt, "diff", "--find-renames", f"{start}..HEAD")
     report_path = os.path.join(root, src, "report.md")
     report = open(report_path).read().strip() if os.path.isfile(report_path) else ""
     values = {"TASK_ID": task["id"], "TITLE": task["title"], "DIGEST": digest(measured, detail=True),
               "REPORT": report or "(none)", "TASK_SECTION": task["section"],
               "SHARED_CONTEXT": plan["shared_context"], "START": start[:10], "DIFF": diff}
-    prompt = re.sub(r"<<([A-Z_]+)>>", lambda m: values.get(m.group(1), m.group(0)), open(REVIEW_BRIEF).read())
+    if prev:
+        values.update(DIFF=delta, PREV_HEAD=prev["head"][:10], FLAG_NOTES=flag_notes(),
+                      PREV_DEFECTS="\n".join(f"- {d}" for d in prev["defects"]),
+                      PREV_RISKS="; ".join(prev.get("risks") or []) or "none",
+                      STAT=git(wt, "diff", "--stat", f"{start}..HEAD").rstrip())
+        res["previous_head"] = prev["head"]
+        diff = delta
+    prompt = re.sub(r"<<([A-Z_]+)>>", lambda m: values.get(m.group(1), m.group(0)),
+                    open(REREVIEW_BRIEF if prev else REVIEW_BRIEF).read())
     with open(os.path.join(rdir, "prompt.md"), "w") as f:
         f.write(prompt)
 
@@ -1233,7 +1275,7 @@ def cmd_review(args):
                  fixup_draft=res.get("fixup_draft"))
 
     head_line = (f"{task['id']} review={verdict or 'NONE'} defects={len(defects)} risks={len(risks)}"
-                 f" of={src} model={model}" + (f" effort={effort}" if cmodel else ""))
+                 f" of={src} scope={res['scope']} model={model}" + (f" effort={effort}" if cmodel else ""))
     if res.get("agent"):
         a = res["agent"]
         head_line += (f" status={res['status']} tokens={a['tokens']['input']}in/{a['tokens']['output']}out"
@@ -1394,6 +1436,7 @@ def main():
     v.add_argument("--timeout", type=int, default=REVIEW_TIMEOUT)
     v.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"])
     v.add_argument("--from-run")
+    v.add_argument("--full", action="store_true")
 
     rs = sub.add_parser("resolve")
     common(rs)
