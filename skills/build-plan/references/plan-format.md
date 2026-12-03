@@ -8,6 +8,7 @@
 |---|---|---|
 | Header lines | Plan name, base branch, feature branch, worker model, max parallel; optionally `- Verify timeout: \`<seconds>\`` (default 900) when one verify command can run longer | The orchestrator reads these to set up the run |
 | Goal | 2 to 5 lines: what the feature does, as observable outcomes | Gives every worker the purpose behind its task |
+| Value | Who benefits and how (Users, Business, Operations, Maintainers, System, Other teams, Other), then the Added complexity table: each new moving part, who benefits, what changes for them, and what is missing without it | Every new moving part earns its place, and the user can veto items on review. Workers never see it |
 | Scope | In scope and out of scope, as bullets | Stops workers adding nearby features |
 | Constraints and assumptions | Defaults chosen for open questions, compatibility rules, performance limits | The user corrects these on review; workers obey them |
 | Shared context | Stack and versions, commands, conventions, gotchas, supporting docs index | Pasted into every brief; the worker has nothing else in common |
@@ -59,6 +60,7 @@ Everything every task needs, nothing only one task needs (that goes in the task)
 7. **One commit per task.** Each task lands as exactly one commit, subject `T<n>: <title>`, with the trailer `Plan: <plan-name>`. Update mode finds done tasks by this trailer.
 8. **No doc-only tasks.** Code comments and docstrings belong to the task that writes the code.
 9. **No history.** Present tense, current design only. No "we decided", "originally", "changed from".
+10. **Justified.** Every new moving part (module, dependency, abstraction, config option, flag, migration, service) has an Added complexity row that names who benefits, what changes for them and what breaks or goes missing without it. Every task delivers a Goal outcome or one of those rows.
 
 ## Gated tasks
 

@@ -10,6 +10,24 @@
 
 {2 to 5 lines: what the feature does once finished, as outcomes a user or caller can observe.}
 
+## Value
+
+{Delete the lines that don't apply. An avoided loss (outage, breach, data corruption) counts as value.}
+
+- Users: {end users and customers: how their experience changes}
+- Business: {revenue, cost, compliance, legal, reputation}
+- Operations: {running and supporting it in production: on-call, support, admin}
+- Maintainers: {people and agents who change the code later}
+- System: {reliability, performance, security, data integrity, resource use}
+- Other teams: {services, API consumers and data consumers that depend on it}
+- Other: {name the beneficiary and the effect you could observe}
+
+Added complexity:
+
+| Item | Who benefits | What changes for them | Without it |
+|---|---|---|---|
+| {new module, dependency, abstraction, config option, flag, migration or service; one row each, or one row reading "None"} | {a named person, team or system} | {an effect you could observe} | {what breaks, gets slower or goes missing} |
+
 ## Scope
 
 In scope:

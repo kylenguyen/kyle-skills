@@ -2,7 +2,8 @@
 # Lint a build-plan plan.md: required task fields, unique ids, dependency graph,
 # overview table, executor and spec values, file lists, and the backticked code pointers in plan.md
 # and its sibling docs (`path:12`, `path:12-30`, `:40-52` after a path on the same line,
-# `path::name`). Prints the parallel waves.
+# `path::name`). Warns when the Value section or its Added complexity rows are missing.
+# Prints the parallel waves.
 # A `:N` pointer after a path that is not a file in the repo is skipped.
 #
 # Usage: check-plan.sh <path/to/plan.md> [--table]
@@ -97,7 +98,14 @@ BEGIN {
 }
 
 /^## / {
-  section = trim(substr($0, 4)); cur = ""; next
+  section = trim(substr($0, 4)); cur = ""
+  if (section == "Value") hasvalue = 1
+  next
+}
+
+section == "Value" && /^\|/ {
+  if ($0 !~ /^\| *Item *\|/ && $0 !~ /^\|[-: |]+$/) valuerows++
+  next
 }
 
 /^### / {
@@ -198,6 +206,8 @@ END {
     if (tablecount > 0 && !(id in intable)) err(id ": missing from the Task overview table")
   }
   for (t in intable) if (!(t in seen)) err("Task overview lists " t " but there is no section for it")
+  if (!hasvalue) warn("no \"## Value\" section; add it from templates/plan.md, with an Added complexity row per new moving part")
+  else if (valuerows == 0) warn("\"## Value\" has no Added complexity rows; add one per new moving part, or one row reading \"None\"")
   if (tablecount == 0 && mode != "table") warn("Task overview table is empty; paste the --table output into it")
 
   # Files that do not exist yet and that no task creates.
