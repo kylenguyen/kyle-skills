@@ -127,7 +127,7 @@ def main():
     for n, batch in enumerate(batches, 1):
         bdir = os.path.join(out, f"batch-{n}")
         os.makedirs(bdir)
-        prompt = (template.replace("{PLAN_DIR}", plan_dir).replace("{TASK_IDS}", ", ".join(batch))
+        prompt = (template.replace("{PLAN_PATH}", plan).replace("{TASK_IDS}", ", ".join(batch))
                   .replace("{WORKER_MODEL}", model))
         open(os.path.join(bdir, "prompt.md"), "w").write(prompt)
         cmd = ["opencode", "run", "--standalone", "--auto", "--format", "json", "--archived",
@@ -169,8 +169,9 @@ def main():
             body = m.group(2)
             v = re.search(r"VERDICT:\s*([a-z ]+)", body)
             blk = re.search(r"BLOCKING:(.*?)(?:MINOR:|VERDICT:|\Z)", body, re.S)
+            items = re.findall(r"^\s*-\s+(.*)$", blk.group(1), re.M) if blk else []
             nblk = 0 if not blk or re.match(r"\s*none\b", blk.group(1)) else \
-                len(re.findall(r"^\s*-\s", blk.group(1), re.M))
+                len([i for i in items if not re.match(r"none\b", i.strip(), re.I)])
             verdicts[m.group(1)] = (v.group(1).strip() if v else "?", nblk)
 
     print("=== summary")
