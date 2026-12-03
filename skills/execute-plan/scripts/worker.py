@@ -80,7 +80,7 @@ SKILL_DIR = planlib.SKILL_DIR
 OPENCODE_CONFIG = os.path.join(SKILL_DIR, "config", "opencode-worker.json")
 DEFAULT_MODEL = os.environ.get("EXECUTE_PLAN_MODEL", "opencode-go/deepseek-v4.1-flash")
 DEFAULT_TIMEOUT = 1800
-CMD_TIMEOUT = 900
+CMD_TIMEOUT = 900  # per verify or suite command; EXECUTE_PLAN_CMD_TIMEOUT, then the plan's `Verify timeout`, override it
 SETUP_TIMEOUT = 900
 
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|spec)/|[._-](test|spec)\.[a-z]+$|(^|/)test_[^/]+\.py$|_test\.go$")
@@ -460,8 +460,15 @@ def digest(res, detail=False):
     return "\n".join(lines)
 
 
+def use_plan_timeout(plan):
+    global CMD_TIMEOUT
+    env = os.environ.get("EXECUTE_PLAN_CMD_TIMEOUT")
+    CMD_TIMEOUT = int(env) if env and env.isdigit() else plan.get("verify_timeout") or CMD_TIMEOUT
+
+
 def load_task(args):
     plan = planlib.parse_plan(args.plan)
+    use_plan_timeout(plan)
     task = planlib.find_task(plan, args.task)
     wt = os.path.abspath(args.worktree)
     if not os.path.isdir(wt):
@@ -1284,6 +1291,7 @@ def cmd_gate(args):
 
 def cmd_baseline(args):
     plan = planlib.parse_plan(args.plan)
+    use_plan_timeout(plan)
     wt = os.path.abspath(args.worktree)
     rdir = run_dir(wt, plan["name"], "baseline")
     results = run_verify(suite_items(plan), wt, os.path.join(rdir, "verify"), "suite")

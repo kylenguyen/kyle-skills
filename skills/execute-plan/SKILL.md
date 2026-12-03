@@ -39,6 +39,7 @@ When unsure, take the stricter path (read the diff, run another fix-up) rather t
 | Max parallel workers | The plan's `Max parallel` line, else 3 | `--max-parallel` |
 | Fix-up rounds per task | 2 | `--rounds` |
 | Worker timeout | 1800 s per run | `--timeout` |
+| Verify command timeout | 900 s per verify or suite command (gates use `gate --timeout`) | The plan's `- Verify timeout:` header line; `EXECUTE_PLAN_CMD_TIMEOUT`. Raise it, or lower max parallel, when big tasks' test suites time out (`exit 124`) while running side by side |
 | Worktree root | The location the repo's AGENTS.md or CLAUDE.md sets for worktrees, else the repo's parent directory | User names one |
 
 ## Tools

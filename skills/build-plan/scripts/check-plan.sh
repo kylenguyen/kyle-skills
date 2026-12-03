@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lint a build-plan plan.md: required task fields, unique ids, dependency graph,
-# overview table, executor values, file lists, and the backticked code pointers in plan.md
+# overview table, executor and spec values, file lists, and the backticked code pointers in plan.md
 # and its sibling docs (`path:12`, `path:12-30`, `:40-52` after a path on the same line,
 # `path::name`). Prints the parallel waves.
 # A `:N` pointer after a path that is not a file in the repo is skipped.
@@ -129,6 +129,7 @@ cur != "" && /^- [a-z_]+:/ {
   else if (f == "files") filesv[cur] = v
   else if (f == "review") reviews[cur] = v
   else if (f == "model") models[cur] = v
+  else if (f == "spec") specs[cur] = v
   else if (v != "") body[cur, f] = 1
   next
 }
@@ -156,6 +157,10 @@ END {
 
     if ((id, "review") in has && reviews[id] != "opus")
       err(id ": review must be \"opus\" (or leave the field out), got \"" reviews[id] "\"")
+    if ((id, "spec") in has && specs[id] != "outcome")
+      err(id ": spec must be \"outcome\" (or leave the field out), got \"" specs[id] "\"")
+    if (specs[id] == "outcome" && e == "opus")
+      warn(id ": spec outcome on an opus task has no effect; it is for worker tasks")
     if ((id, "model") in has && models[id] !~ /^`?[^ \/`]+\/[^ `]+`?$/)
       err(id ": model must be a full provider/model id, got \"" models[id] "\"")
     if ((id, "gate") in has && !((id, "gate") in body))
@@ -187,7 +192,8 @@ END {
     nfiles[id] = nf
     if ((id, "files") in has && nf == 0)
       err(id ": files lists no backticked paths (one line: `a`, `b` (new))")
-    if (nf > 5) warn(id ": lists " nf " files; tasks over about 5 files should be split")
+    maxf = (specs[id] == "outcome") ? 8 : 5
+    if (nf > maxf) warn(id ": lists " nf " files; " ((maxf == 8) ? "outcome tasks" : "tasks") " over about " maxf " files should be split")
 
     if (tablecount > 0 && !(id in intable)) err(id ": missing from the Task overview table")
   }

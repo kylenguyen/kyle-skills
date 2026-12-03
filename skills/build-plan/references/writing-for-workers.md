@@ -14,7 +14,7 @@ Each task runs in a fresh agent on a cheap, fast model (DeepSeek 4.1 Flash by de
 | Writes no tests, or tests that assert nothing | `test_cases` with concrete inputs and expected outputs; verify quotes the test names and the pass count |
 | Weakens or skips a failing test | Say in `out_of_scope`: "don't change existing tests"; list already-failing tests under Gotchas |
 | Claims success without running checks | Verify commands with exact expected output; the orchestrator re-runs them itself |
-| Loses the thread in long tasks | One concern, about 5 files and 300 lines at most; numbered steps of one action each |
+| Loses the thread in long tasks | One concern, about 5 files and 300 lines at most (8 and 600 for an outcome task); numbered steps |
 | Stops at the first plausible solution and misses edge cases | List each edge case as a step and a test case |
 
 ## Wording
@@ -22,6 +22,7 @@ Each task runs in a fresh agent on a cheap, fast model (DeepSeek 4.1 Flash by de
 - Use exact identifiers in backticks: `toCsv`, `src/export/csv.ts`, `ExportRow`. Never "the serialiser module".
 - Use imperative steps that name the file: "In `src/export/csv.ts`, add ...". One action per step.
 - Show, don't describe, anything with a precise form: signatures, schemas, SQL, config keys, error messages, CLI output. A three-line code block beats a paragraph.
+- In an outcome task, write the contract and the outcomes, not the steps. Fix every value the tests or other code see; leave fixtures and internals to the worker. Point at the design section that holds the rules instead of restating it as steps.
 - For non-obvious logic, give a short skeleton or pseudo-code and the reason in one sentence. Leave routine code to the worker; writing it for them makes the plan long and the task pointless.
 - Give literal values: `timeout 5000 ms`, `status 409`, `"Order not found"`.
 - Say what to do when stuck: the brief tells the worker to stop and report BLOCKED rather than improvise, so a task never needs "if X doesn't work, try Y" unless Y is a decision you have made.
@@ -32,7 +33,8 @@ Each task runs in a fresh agent on a cheap, fast model (DeepSeek 4.1 Flash by de
 
 | Signal | Action |
 |---|---|
-| More than about 5 files or 300 changed lines | Split: contracts, then logic, then wiring |
+| More than about 5 files or 300 changed lines | `spec: outcome` if the design docs hold the rules and it stays under about 8 files and 600 lines; otherwise split: contracts, then logic, then wiring |
+| Several small tasks on one module, each with its own tests, specified step by step | Merge them into one outcome task |
 | Steps span unrelated modules | Split by module |
 | Needs a design call the plan can't make now | `executor: opus`, or spike it yourself during planning and write down the result |
 | Under about 30 lines | `executor: opus`, or merge into a neighbouring task with the same files |

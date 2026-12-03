@@ -4,7 +4,7 @@ You are checking an implementation plan before cheap coding agents execute it. E
 
 ## Read
 
-1. `{PLAN_DIR}/plan.md`: the Shared context section, and only these task sections: {TASK_IDS}.
+1. `{PLAN_PATH}`: the Shared context section, and only these task sections: {TASK_IDS}.
 2. For each of those tasks, the files listed under `read_first`, and only the sections named after `#`.
 3. You may open repository files at the file:line pointers a task gives, to confirm they exist and say what the task claims.
 
@@ -23,7 +23,9 @@ For each task, imagine implementing it literally. Report a problem when:
 - a `test_cases` entry has no concrete input or expected result;
 - a `verify` command has no `expect:`, or its expected output wouldn't prove the task's outcome;
 - the steps would change a file not listed in `files`;
-- it is too big to do in one sitting: more than about 5 files, 300 changed lines, or several unrelated concerns.
+- it is too big to do in one sitting: more than about 5 files, 300 changed lines, or several unrelated concerns (8 files and 600 lines for a `spec: outcome` task).
+
+A task with `spec: outcome` fixes a contract and leaves the implementation to the worker on purpose: internal structure, private helpers, step order and test input values are the worker's choice, not gaps. For those tasks report only contract gaps: a public name, signature, user-visible string, test name, verify command or upstream interface that is missing or contradictory, or a rule (ordering, precedence, rounding, units) the outcome depends on that neither the task nor its `read_first` sections state.
 
 Don't report style preferences or alternative designs. The design is decided; you are checking whether it is executable as written.
 

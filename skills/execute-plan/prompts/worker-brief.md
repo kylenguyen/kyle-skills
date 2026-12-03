@@ -4,7 +4,7 @@ You are implementing one task in the git repository in your current working dire
 
 ## Rules
 
-1. Do exactly what the task section says. Every design decision has been made for you; if the task seems wrong, impossible or ambiguous, stop and report BLOCKED with the reason instead of improvising.
+1. Do exactly what the task section says. Every design decision has been made for you; if the task seems wrong, impossible or ambiguous, stop and report BLOCKED with the reason instead of improvising. If the task has `spec: outcome`, its contract is fixed (files, public names and signatures, quoted strings, rules, test names, verify commands) and the implementation inside it is yours: choose the internal structure, private helpers and test input values that make each outcome and test hold. Report BLOCKED only when the contract itself is missing something or contradicts the code.
 2. Change only these files: <<FILES>>. If another file truly must change, stop and report BLOCKED.
 3. Read the `read_first` files and the file:line pointers before you write code. Use the exact names, signatures, messages and values given.
 4. Don't refactor, rename or reformat code the task doesn't need. Don't add dependencies.

@@ -10,6 +10,7 @@ Check the diff against the task section:
 
 1. Every step done, in the files named, with the exact names, signatures, messages and values the task gives.
 2. Every `test_cases` entry exists, uses the stated input, and asserts the stated result. A test that only checks "does not throw", or asserts on a mock it just configured, doesn't count.
+   - In a `spec: outcome` task the worker chose the test inputs and the internals. Check that each test's inputs really exercise the outcome it names (a "song" fixture that would also pass as speech proves nothing), and read the implementation against the rules in the task and its `read_first` docs, not just against the tests.
 3. Every `acceptance` line holds, if the task has any.
 4. Nothing from `out_of_scope` (if given) touched; no new dependency; no refactor or reformat of untouched code; no deleted, skipped or weakened test.
 5. The conventions in Shared context followed (error handling, layout, test style).
@@ -65,7 +66,7 @@ One `DEFECT:` line per defect (none for ACCEPT), zero or more `RISK:` lines, one
 ## Flag notes
 
 - `outside_files`: edits beyond the task's files. A defect unless the file is truly needed (then ESCALATE: the plan's list is wrong).
-- `test_names_not_in_diff`: a test named in test_cases isn't in the added lines. Renamed or missing tests are defects.
+- `test_names_not_in_diff`: a test named in test_cases isn't in the added lines. Renamed or missing tests are defects; a name the script misread from a loosely worded entry is not.
 - `uncommitted_changes`: untracked build output is fine; edits to tracked files are a defect.
 - `assertions_removed`, `test_files_deleted`, `skip_or_only_markers`, `todo_or_stub`: defects unless the task asked for them.
 - `tests_pass_without_change`: the named test commands pass with the task's code reverted and its tests kept, so they don't test the change. A defect unless the task is a pure refactor or says its tests must pass before and after.

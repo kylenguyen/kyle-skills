@@ -123,14 +123,29 @@ def parse_verify(value):
     return steps
 
 
+LOOKS_LIKE_PATH = re.compile(r"/|\.[A-Za-z0-9]+$")
+
+
 def parse_test_names(value):
+    """Test names from test_cases bullets: every double-quoted name before the bullet's first
+    colon (several per bullet are allowed), or a leading backticked name that isn't a file path."""
     if value.strip().lower().startswith("none"):
         return []
     names = []
     for line in value.splitlines():
-        m = re.match(r'^\s*-\s+"([^"]+)"', line) or re.match(r"^\s*-\s+`([^`]+)`", line)
-        if m:
-            names.append(m.group(1))
+        m = re.match(r"^\s*-\s+(.*)$", line)
+        if not m:
+            continue
+        item = m.group(1)
+        # The name part ends at the first colon outside quotes and backticks.
+        head = re.match(r'^(?:"[^"]*"|`[^`]*`|[^:"`])*', item).group(0)
+        quoted = re.findall(r'"([^"]+)"', re.sub(r"`[^`]*`", "", head))
+        if quoted:
+            names.extend(quoted)
+            continue
+        m2 = re.match(r"^`([^`]+)`", item)
+        if m2 and not LOOKS_LIKE_PATH.search(m2.group(1)):
+            names.append(m2.group(1))
     return names
 
 
@@ -138,7 +153,8 @@ def parse_plan(path):
     text = read(path)
     plan = {"path": os.path.abspath(path), "dir": os.path.dirname(os.path.abspath(path))}
     for key, label in (("name", "Plan"), ("base", "Base branch"), ("feature_branch", "Feature branch"),
-                       ("worker_model", "Worker model"), ("max_parallel", "Max parallel")):
+                       ("worker_model", "Worker model"), ("max_parallel", "Max parallel"),
+                       ("verify_timeout", "Verify timeout")):
         m = re.search(rf"^- {label}: `([^`]+)`", text, re.M)
         plan[key] = m.group(1) if m else None
     if not plan["name"]:
@@ -150,6 +166,10 @@ def parse_plan(path):
         plan["max_parallel"] = int(plan["max_parallel"])
     except (TypeError, ValueError):
         plan["max_parallel"] = 3
+    try:
+        plan["verify_timeout"] = int(plan["verify_timeout"])
+    except (TypeError, ValueError):
+        plan["verify_timeout"] = None
 
     top = dict(sections(text, 2))
     shared = top.get("Shared context")
@@ -190,6 +210,7 @@ def parse_plan(path):
             "gate": parse_verify(f.get("gate", "")),
             "review": f.get("review", "").strip() or None,
             "model": f.get("model", "").strip().strip("`") or None,
+            "spec": f.get("spec", "").strip().strip("`") or "full",
             "section": f"### {heading}\n{brief_body.strip(chr(10))}",
             "full_section": f"### {heading}\n{body.strip(chr(10))}",
         })

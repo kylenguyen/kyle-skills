@@ -70,13 +70,14 @@ Make every decision now. A task that says "choose a suitable approach" will get 
 
 Read `references/plan-format.md` for the field rules and `references/writing-for-workers.md` for how to word them.
 
-1. Split the feature into tasks with one concern each and an outcome you can observe, about 5 files or fewer and about 300 changed lines or fewer. The usual order is contracts and types, then core logic with unit tests, then wiring and callers, then integration tests.
+1. Split the feature into tasks with one concern each and an outcome you can observe, about 5 files or fewer and about 300 changed lines or fewer. Where `design.md` and `interfaces.md` already fix the rules, prefer fewer, bigger `spec: outcome` tasks (up to about 8 files and 600 lines): the plan fixes the contract and the worker writes the implementation, which saves most of the plan's length. See Outcome tasks in `references/plan-format.md`. The usual order is contracts and types, then core logic with unit tests, then wiring and callers, then integration tests.
 2. Set `depends_on` so a task depends only on what it truly uses. Fewer edges mean more tasks in parallel. The graph must have no cycles.
 3. Make each task stand alone: inline the exact upstream interface it consumes, even if `interfaces.md` also has it.
 4. Keep tasks on the worker; move only the part that needs Opus:
    - Needs a live service, secrets, calibration against real output, or a human judgement (listen, look, benchmark): `executor: worker` with a `gate:` holding that part. The worker writes the code and offline tests.
    - Touches auth, payments, security or data that a subtle bug would damage: `executor: worker` with `review: opus`.
    - Hard but fully specified: `executor: worker` with `model: opencode-go/deepseek-v4-pro`.
+   - Routine, with its rules in the design docs: `executor: worker` with `spec: outcome`.
    - `executor: opus` only when writing the code itself needs judgement the plan can't pre-make, or the task is smaller than its own brief (under about 30 lines).
 5. Number tasks `T1`, `T2`, … in a valid execution order.
 
@@ -97,7 +98,7 @@ Read `references/plan-format.md` for the field rules and `references/writing-for
    bash <this skill's directory>/scripts/check-plan.sh docs/<plan-name>/plan.md --table
    ```
 
-   It checks required fields, unique ids, unknown or cyclic dependencies, the overview table, executor values, file counts and listed files that don't exist yet and aren't marked `(new)`, and prints the parallel waves. It also checks every backticked code pointer in `plan.md` and its sibling docs: `path:12` and `path:12-30` must name an existing file and lines in range, `:40` uses the last path on the same line, and `path::name` must find `name` in the file (a warning, since a task may add it). Don't re-read files to spot-check pointers; fix what it flags. It can't tell whether an in-range pointer is the right one.
+   It checks required fields, unique ids, unknown or cyclic dependencies, the overview table, executor and spec values, file counts (over 5, or 8 for an outcome task) and listed files that don't exist yet and aren't marked `(new)`, and prints the parallel waves. It also checks every backticked code pointer in `plan.md` and its sibling docs: `path:12` and `path:12-30` must name an existing file and lines in range, `:40` uses the last path on the same line, and `path::name` must find `name` in the file (a warning, since a task may add it). Don't re-read files to spot-check pointers; fix what it flags. It can't tell whether an in-range pointer is the right one.
 3. Cold-read review. Skip it for plans of 2 tasks or fewer. Otherwise run the worker model itself as the reader, read-only through opencode, one session per batch of up to 5 `worker` tasks, all batches in parallel (allow about 10 minutes):
 
    ```bash
