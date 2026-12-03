@@ -52,5 +52,6 @@ Against the task section:
 3. Every `acceptance` line holds, if the task has any.
 4. Nothing from `out_of_scope` (if given) touched; no new dependency; no refactor or reformat of untouched code.
 5. The conventions in Shared context followed (error handling, layout, test style).
+6. No complexity the task doesn't call for: speculative abstractions, unused parameters or options, extra indirection, defensive code for cases the task rules out, or code more general than the steps and tests need. Each is a defect that says what to remove.
 
 Write each defect for the fix-up as `path:line: what is wrong, what correct looks like`. One line each; the worker fixes what you list and nothing more.

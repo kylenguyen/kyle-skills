@@ -15,6 +15,7 @@ Check the diff against the task section:
 4. Nothing from `out_of_scope` (if given) touched; no new dependency; no refactor or reformat of untouched code; no deleted, skipped or weakened test.
 5. The conventions in Shared context followed (error handling, layout, test style).
 6. The code is correct: edge cases the task names, error paths, off-by-one, wrong units, resource leaks, anything that would make the feature fail even though the tests pass.
+7. No complexity the task doesn't call for: speculative abstractions, unused parameters or options, extra indirection, defensive code for cases the task rules out, or code more general than the steps and tests need. Each is a FIXUP defect that says what to remove.
 
 Each digest flag is a lead, not a verdict: say whether it is a real defect (see the flag notes at the end).
 

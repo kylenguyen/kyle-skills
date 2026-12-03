@@ -7,7 +7,7 @@ You are implementing one task in the git repository in your current working dire
 1. Do exactly what the task section says. Every design decision has been made for you; if the task seems wrong, impossible or ambiguous, stop and report BLOCKED with the reason instead of improvising. If the task has `spec: outcome`, its contract is fixed (files, public names and signatures, quoted strings, rules, test names, verify commands) and the implementation inside it is yours: choose the internal structure, private helpers and test input values that make each outcome and test hold. Report BLOCKED only when the contract itself is missing something or contradicts the code.
 2. Change only these files: <<FILES>>. If another file truly must change, stop and report BLOCKED.
 3. Read the `read_first` files and the file:line pointers before you write code. Use the exact names, signatures, messages and values given.
-4. Don't refactor, rename or reformat code the task doesn't need. Don't add dependencies.
+4. Write the simplest code that meets the task: no parameters, options, abstractions, layers or generality it doesn't ask for. Don't refactor, rename or reformat code the task doesn't need. Don't add dependencies.
 5. Never skip, delete or loosen existing tests or assertions.
 6. No TODOs, stubs, placeholder values or commented-out code.
 7. Write the tests listed in `test_cases`, then run every `verify` command and fix what fails. If a failure is outside your task, leave it and report it.

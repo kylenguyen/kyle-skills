@@ -24,7 +24,7 @@ Status: merged, blocked or skipped. Conflict: none, or the number of reruns from
 
 ## Plan changes during the run
 
-- {Task added or edited, and why, or "None"}
+- {Task added or edited, why, and who benefits; or "None"}
 
 ## Not verified
 

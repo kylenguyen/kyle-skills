@@ -78,7 +78,7 @@ Results live in the repo's git common dir, `.git/execute-plan/<plan-name>/<run-i
 
 1. `worker.py doctor`. On FAIL, stop and tell the user what to fix (install opencode, `opencode auth login`, pick a listed model). Run `--live` on the first use on a host.
 2. If the build-plan skill sits next to this one, run its checker and stop on errors: `bash <skills dir>/build-plan/scripts/check-plan.sh docs/<plan-name>/plan.md`.
-3. Read from `plan.md` the header, Goal, Scope, Shared context, Task overview and Execution notes. Read a task's section only when you have to act on it.
+3. Read from `plan.md` the header, Goal, Value, Scope, Shared context, Task overview and Execution notes. Read a task's section only when you have to act on it.
 
 ## Stage 2: Set up
 
@@ -118,13 +118,15 @@ To fix a defect, either edit and commit in the task worktree and run `worker.py 
 
 To rerun a task from scratch, remove its worktree and branch (`git worktree remove --force <wt>`, `git branch -D task/<plan-name>-t<n>`); the next `auto` launches it again. To fix the plan, edit the task section in the integration worktree and commit it on the feature branch as `update <plan-name> plan` before rerunning.
 
+A task you add or widen, and code you write yourself, meets the plan's bar for complexity: add no new module, dependency, option or abstraction unless you can say who benefits and what breaks without it. Write that reason under "Plan changes during the run".
+
 Then run `auto` again. Repeat Stages 3 and 4 until it exits 0.
 
 If this session gets long, start a fresh one with "resume the plan docs/<plan-name>/plan.md": Stage 1, then `plan.py status`, then Stage 3. Git and `state.json` hold everything it needs.
 
 ## Stage 5: Finish
 
-1. Run every step of the plan's End-to-end verification in the integration worktree, yourself. Compare each output with its `expect:`. A failure gets a new task appended to `plan.md` (build-plan's update rules: next free id, committed as `update <plan-name> plan`), run through Stages 3 and 4. Never amend a merged task commit.
+1. Run every step of the plan's End-to-end verification in the integration worktree, yourself. Compare each output with its `expect:`. A failure gets a new task appended to `plan.md` (build-plan's update rules: next free id, committed as `update <plan-name> plan`) that meets the same complexity bar as Stage 4, run through Stages 3 and 4. Never amend a merged task commit.
 2. `plan.py status` must show every task done, and `git log --format=%s <base>..feature/<plan-name>` one `T<n>: <title>` line per task plus any plan updates.
 3. Write `templates/report.md` to `.git/execute-plan/<plan-name>/report.md` and give the user its summary in chat: the task table, the E2E results step by step, manual checks still to do, and the branch and integration worktree, ready for review.
 4. Don't merge into the base branch, push or open a PR unless the user asks. Leave the integration worktree in place for them.
