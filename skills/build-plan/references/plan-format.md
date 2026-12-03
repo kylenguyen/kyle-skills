@@ -35,7 +35,7 @@ Everything every task needs, nothing only one task needs (that goes in the task)
 | `depends_on` | yes | `[]` or `[T1, T3]`. Only tasks whose output this task uses. No cycles |
 | `executor` | yes | `worker` (the cheap model) or `opus`. Prefer `worker` plus a `gate:` (below): `opus` only when writing the code itself needs judgement the plan can't pre-make |
 | `model` | no | A full `provider/model` id to run this worker task on instead of the plan's worker model, for hard but fully specified code (`opencode-go/deepseek-v4-pro`) |
-| `review` | no | `opus`: the orchestrator reads the full diff itself, not just the DeepSeek reviewer's verdict. For auth, payments, data migrations, concurrency, or any task where a subtle bug is expensive |
+| `review` | no | `opus`: the Opus reviewer runs at a higher effort (`xhigh`), and with a non-Claude reviewer the orchestrator also reads the full diff itself. For auth, payments, data migrations, concurrency, or any task where a subtle bug is expensive |
 | `files` | yes | One line of backticked paths, comma separated. Add ` (new)` after a path the task creates. Globs allowed. Every file the task may change, tests included; the orchestrator rejects diffs outside it |
 | `read_first` | no | Supporting docs or sections the worker must read, as paths (`docs/<plan>/interfaces.md#orders`). Keep it short; each costs worker context |
 | `context` | yes | Interfaces consumed and produced, written as code; existing code to change or copy, with file:line in backticks (`src/a.py:12-30`, or `:40-52` after a path on the same line) so the checker can verify it; constants, names and messages to use verbatim |

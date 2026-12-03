@@ -47,6 +47,7 @@ In the task worktree:
    - every listed test exists and asserts the expected result, not just "does not throw";
    - no existing test skipped, deleted or loosened, no new dependency, no TODOs or stubs, no unrelated edits;
    - the conventions in Shared context are followed.
+4. The new tests must fail without the task's code: put back the pre-task version of every non-test file the task changed (`git checkout $(git merge-base HEAD feature/{plan-name}) -- <files>`, deleting files the task added), run the verify commands that run the task's tests, expect them to fail, then `git checkout HEAD -- .` and remove anything left over. A test that passes either way proves nothing.
 
 | Finding | Action |
 |---|---|

@@ -1,6 +1,6 @@
 # Reviewing a task
 
-Review answers one question: does the diff do exactly what the task section says, with tests that would catch it being wrong? The digest settles the mechanical part; the DeepSeek Pro reviewer (`worker.py review`) reads every diff first, and you read it yourself when the review prints an `opus:` line. This file is for that reading.
+Review answers one question: does the diff do exactly what the task section says, with tests that would catch it being wrong? The digest settles the mechanical part; a fresh Opus session (`worker.py review`) reads every diff first, and you read it yourself when the review prints an `opus:` line. This file is for that reading.
 
 ## Status
 
@@ -39,7 +39,12 @@ Review answers one question: does the diff do exactly what the task section says
 | `skip_or_only_markers` | `.skip`, `.only`, `xit`, `@pytest.mark.skip` and similar added | Defect unless the task asked for it |
 | `todo_or_stub` | TODO, FIXME, `NotImplementedError` added | Defect unless the plan quotes it |
 | `test_names_not_in_diff` | A test named in `test_cases` doesn't appear in the added lines | Check the diff: a renamed test is a defect (names are fixed by the plan); a missing one certainly is |
+| `tests_pass_without_change` | The listed test commands pass with the task's non-test files put back as they were before the task: the tests don't exercise the change | A defect (the tests must assert the new behaviour), unless the task is a pure refactor or its tests are meant to pass before and after |
 | `commit_message` | First commit subject isn't `T<n>: <title>` or lacks the `Plan:` trailer | Harmless: the squash at integration rewrites it |
+
+## Red check
+
+`red-check red` means the task's test commands fail with its code reverted. Read why in the review digest's tails: a failed assertion shows the test checks behaviour; an import or missing-name error only shows the test uses the new code, so check those assertions in the diff. `red-check skipped` (tests-only task, uncommitted edits) proves nothing either way.
 
 ## Reading the diff
 

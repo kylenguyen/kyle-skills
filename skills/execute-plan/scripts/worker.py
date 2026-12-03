@@ -5,11 +5,12 @@ Usage:
   worker.py doctor   [--model M] [--live]
   worker.py run      --plan P --task Tn --worktree DIR [--base REF] [--model M] [--timeout SEC]
                      [--notes FILE] [--message FILE] [--session ID] [--run-id ID]
-                     [--setup CMD | --no-setup] [--also T1,T2] [--suite]
+                     [--setup CMD | --no-setup] [--also T1,T2] [--suite] [--no-red]
   worker.py check    --plan P --task Tn --worktree DIR [--base REF] [--also T1,T2] [--suite]
-                     [--run-id ID]
+                     [--run-id ID] [--no-red]
   worker.py baseline --plan P --worktree DIR
-  worker.py review   --plan P --task Tn --worktree DIR [--model M] [--from-run ID] [--timeout SEC]
+  worker.py review   --plan P --task Tn --worktree DIR [--model M] [--effort E] [--from-run ID]
+                     [--timeout SEC]
   worker.py gate     --plan P --task Tn --worktree DIR [--timeout SEC]
   worker.py land     --plan P --task Tn --worktree DIR [--body FILE] [--trailer LINE]...
                      [--keep-conflict] [--accept-check] [--skip-gate] [--keep-worktree] [--no-setup]
@@ -21,14 +22,18 @@ run      builds the brief from the plan (or sends --message FILE instead: a fix-
          session), runs opencode headless in DIR, then runs `check`.
 check    measures DIR against the task without an agent: commits and diff since the merge base
          with --base, guard flags, the task's verify commands (plus --also tasks' verify, plus
-         the plan's typecheck, lint and whole test suite with --suite).
+         the plan's typecheck, lint and whole test suite with --suite). Then the red check
+         (skip with --no-red): with the task's non-test files put back as they were before the
+         task and its tests kept, the verify commands that run those tests must fail; any that
+         pass are flagged tests_pass_without_change. DIR is restored to HEAD afterwards.
 baseline runs the plan's typecheck, lint and whole suite in DIR and records the exit codes, so
          later --suite results can tell new failures from old ones.
 
-review   first-pass review on DeepSeek Pro (read-only opencode session): gives it the task
-         section, the latest run's digest and report, and the diff; prints its verdict (ACCEPT,
-         FIXUP or ESCALATE), its defects, a filled fix-up draft for FIXUP, and why Opus must still
-         read the diff, if it must.
+review   reviews the latest run on Opus by default (`claude -p`, read-only, on the user's Claude
+         login; effort medium, xhigh for `review: opus` tasks), or on an opencode model with
+         --model provider/model: gives it the task section, the latest run's digest and report,
+         and the diff; prints its verdict (ACCEPT, FIXUP or ESCALATE), its defects, a filled
+         fix-up draft for FIXUP, and why the orchestrator must still read the diff, if it must.
 gate     runs the task's gate: commands (live runs, calibration, benchmarks) in DIR, each with a
          per-command timeout, and lists its manual steps. The orchestrator judges the output;
          land refuses a gated task until a gate run on the current HEAD has no failure.
@@ -265,7 +270,72 @@ def matches(path, patterns):
     return False
 
 
-def measure(plan, task, wt, base, also, suite, rdir):
+TEST_SUPPORT = re.compile(r"(^|/)(fixtures?|testdata|__snapshots__|__fixtures__)/|(^|/)conftest\.py$")
+
+
+class Interrupted(Exception):
+    pass
+
+
+def raise_interrupted(*_):
+    raise Interrupted()
+
+
+def red_check(task, wt, start, rdir):
+    """Prove the task's tests catch the change: put back the pre-task version of every non-test file
+    the task changed, keep its tests, run the verify commands that run those tests, and require them
+    to fail. The worktree is restored to HEAD afterwards. Returns a result dict, or None when the task
+    changed no test files."""
+    rows = [l.split("\t") for l in git(wt, "diff", "--no-renames", "--name-status", f"{start}..HEAD").splitlines() if l]
+    tests = [p for s, p in rows if s != "D" and (TEST_PATH.search(p) or TEST_SUPPORT.search(p))]
+    if not tests:
+        return None
+    code = [(s, p) for s, p in rows if not (TEST_PATH.search(p) or TEST_SUPPORT.search(p))]
+    if not code:
+        return {"verdict": "skipped", "reason": "the task changed only test files", "tests": tests}
+    if git(wt, "status", "--porcelain", "--untracked-files=no").strip():
+        return {"verdict": "skipped", "reason": "uncommitted changes to tracked files", "tests": tests}
+
+    items = [v for v in task["verify"] if not v["manual"]]
+    if not items:
+        return {"verdict": "skipped", "reason": "no verify commands", "tests": tests}
+    keys = set()
+    for t in tests:
+        stem = re.sub(r"\.[^./]+$", "", t)
+        keys |= {t, os.path.basename(t), os.path.basename(stem), stem.replace("/", ".")}
+    keys = {k for k in keys if len(k) >= 5}  # a bare "test" or "index" would match every command
+    targeted = [v for v in items if any(k in v["cmd"] for k in keys)]
+
+    at_start = [p for s, p in code if s != "A"]
+    added = [p for s, p in code if s == "A"]
+    old_term = signal.signal(signal.SIGTERM, raise_interrupted)
+    try:
+        if at_start:
+            git(wt, "checkout", start, "--", *at_start)
+        for p in added:
+            if os.path.lexists(os.path.join(wt, p)):
+                os.remove(os.path.join(wt, p))
+        results = run_verify(targeted or items, wt, os.path.join(rdir, "verify"), "red")
+    finally:
+        # Tests too: a test run against the old code may rewrite snapshots or fixtures.
+        at_head = [p for s, p in rows if s != "D"]
+        gone = [p for s, p in code if s == "D"]
+        if at_head:
+            git(wt, "checkout", "HEAD", "--", *at_head)
+        if gone:
+            git(wt, "rm", "-q", "-f", "--ignore-unmatch", "--", *gone)
+        signal.signal(signal.SIGTERM, old_term)
+        if git(wt, "status", "--porcelain", "--untracked-files=no").strip():
+            die(f"could not restore {wt} to HEAD after the red check; run `git -C {wt} status`")
+    passing = [r for r in results if r["verdict"] != "fail"]
+    # Targeted commands each run a task test file, so each must fail. Without one, the fallback set
+    # may hold typecheck or lint commands that pass either way, so only all passing counts.
+    green = passing if targeted else (passing if len(passing) == len(results) else [])
+    return {"verdict": "green" if green else "red", "targeted": bool(targeted), "tests": tests,
+            "reverted": [p for _, p in code], "results": results, "passing": [r["cmd"] for r in green]}
+
+
+def measure(plan, task, wt, base, also, suite, rdir, red=False):
     start = git(wt, "merge-base", "HEAD", base).strip()
     head = git(wt, "rev-parse", "HEAD").strip()
     commits = [l for l in git(wt, "log", "--format=%H%x09%s", f"{start}..HEAD").splitlines() if l]
@@ -361,12 +431,19 @@ def measure(plan, task, wt, base, also, suite, rdir):
         overall = "check"
     else:
         overall = "pass"
+    red_result = None
+    if red and commits and overall in ("pass", "check"):
+        red_result = red_check(task, wt, start, rdir)
+        if red_result and red_result["verdict"] == "green":
+            flags.append("tests_pass_without_change: " + "; ".join(red_result["passing"])
+                         + " (passes with the task's code reverted and its tests kept)")
     return {
         "start": start, "head": head, "commits": len(commits),
         "commit_subjects": [c.split("\t", 1)[1] for c in reversed(commits)],
         "diff": {"added": added, "removed": removed, "files": changed},
         "flags": flags, "verify": verify, "suite": suite_results, "manual_checks": manual,
         "verify_summary": f"{overall} ({n_pass}/{len(gating)})", "verify_overall": overall,
+        "red": red_result,
     }
 
 
@@ -422,7 +499,8 @@ def worker_status(report):
     return m.group(1) if m else "NO_REPORT"
 
 
-def digest(res):
+def digest(res, detail=False):
+    """The run summary; detail adds the red check's output tails, for the reviewer."""
     d = res["measure"]["diff"] if res.get("measure") else {"added": 0, "removed": 0, "files": []}
     m = res.get("measure") or {}
     head = (f"{res['task']} status={res['status']}"
@@ -444,6 +522,19 @@ def digest(res):
                 lines.append(f"        not in output: {r['missing_from_output']}")
             if r["verdict"] == "fail":
                 lines += ["        | " + l for l in r["tail"].splitlines()]
+    red = m.get("red")
+    if red:
+        if red["verdict"] == "skipped":
+            lines.append(f"  red-check skipped: {red['reason']}")
+        else:
+            n_fail = sum(1 for r in red["results"] if r["verdict"] == "fail")
+            lines.append(f"  red-check {red['verdict']}: {n_fail}/{len(red['results'])} "
+                         f"{'test' if red['targeted'] else 'verify'} commands fail with the task's code reverted"
+                         f" ({len(red['reverted'])} file{'' if len(red['reverted']) == 1 else 's'}) and its tests kept")
+            if detail:
+                for r in red["results"]:
+                    lines.append(f"    {'fails' if r['verdict'] == 'fail' else 'PASSES'} {r['cmd']}  (exit {r['exit']})")
+                    lines += ["        | " + l for l in r["tail"].splitlines()[-4:]]
     for mc in m.get("manual_checks", []):
         lines.append(f"  manual: {mc}")
     if res.get("agent", {}).get("errors"):
@@ -471,7 +562,7 @@ def cmd_check(args):
     rid = args.run_id or f"{plan['name']}-{task['id'].lower()}-check"
     rdir = run_dir(wt, plan["name"], rid)
     res = {"task": task["id"], "run_id": rid, "run_dir": rdir, "status": "checked",
-           "measure": measure(plan, task, wt, base, also, args.suite, rdir)}
+           "measure": measure(plan, task, wt, base, also, args.suite, rdir, red=not args.no_red)}
     json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
     update_state(wt, plan, task["id"], change=add_run(rid), status="review", worktree=wt,
                  verify=res["measure"]["verify_summary"])
@@ -571,7 +662,7 @@ def cmd_run(args):
         res["status"] = "blocked"
     else:
         res["status"] = "finished"
-    res["measure"] = measure(plan, task, wt, base, also, args.suite, rdir)
+    res["measure"] = measure(plan, task, wt, base, also, args.suite, rdir, red=not args.no_red)
     agent_flags(res, agent, escaped, others, wt)
     json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
     update_state(wt, plan, task["id"], status="review" if res["status"] == "finished" else res["status"],
@@ -936,9 +1027,64 @@ def cmd_note(args):
 REVIEW_BRIEF = os.path.join(SKILL_DIR, "prompts", "review-brief.md")
 FIXUP_TEMPLATE = os.path.join(SKILL_DIR, "prompts", "fixup.md")
 REVIEWER_CONFIG = os.path.join(SKILL_DIR, "config", "opencode-reviewer.json")
-REVIEW_MODEL = os.environ.get("EXECUTE_PLAN_REVIEW_MODEL", "opencode-go/deepseek-v4-pro")
+REVIEW_MODEL = os.environ.get("EXECUTE_PLAN_REVIEW_MODEL", "claude/opus")
+REVIEW_EFFORT = os.environ.get("EXECUTE_PLAN_REVIEW_EFFORT", "medium")
 REVIEW_TIMEOUT = 900
 REVIEW_MAX_DIFF = 120_000
+# Shell commands the Claude reviewer may run. Its Read, Grep and Glob tools only reach the worktree, and
+# dontAsk mode refuses everything else.
+CLAUDE_REVIEW_BASH = ["git diff", "git log", "git show", "git status", "git blame"]
+# The calling Claude Code session's variables; a nested `claude -p` must not attach to that session.
+CLAUDE_SESSION_ENV = ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_AGENT_SDK_VERSION",
+                      "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_SESSION_ID",
+                      "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_CHILD_NOTES_DIR",
+                      "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN")
+
+
+def claude_model(model):
+    """The Claude model name for a `claude/<model>` reviewer, or None for an opencode model."""
+    return model.split("/", 1)[1] if model.startswith("claude/") else None
+
+
+def run_claude(prompt, wt, model, effort, timeout, rdir):
+    """Run a read-only headless Claude Code session (`claude -p`) in wt on the user's Claude login.
+    Returns agent info in the shape run_opencode gives."""
+    cmd = ["claude", "-p", "--model", model, "--effort", effort, "--output-format", "json",
+           "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob,Bash",
+           "--allowedTools", *[f"Bash({c}:*)" for c in CLAUDE_REVIEW_BASH],
+           "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"]
+    env = {k: v for k, v in os.environ.items() if k not in CLAUDE_SESSION_ENV}
+    env["PWD"] = wt
+    out_path = os.path.join(rdir, "transcript.json")
+    t0 = time.time()
+    timed_out = False
+    with open(out_path, "w") as out, open(os.path.join(rdir, "stderr.log"), "w") as err:
+        p = subprocess.Popen(cmd, cwd=wt, stdin=subprocess.PIPE, stdout=out, stderr=err, env=env,
+                             text=True, start_new_session=True)
+        try:
+            p.stdin.write(prompt)
+            p.stdin.close()
+            code = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            code = 124
+    try:
+        d = json.load(open(out_path))
+    except (json.JSONDecodeError, OSError):
+        d = {}
+    usage = d.get("usage") or {}
+    errors = []
+    if d.get("is_error") or (code and not timed_out):
+        errors.append(str(d.get("result") or d.get("api_error_status") or tail(open(os.path.join(rdir, "stderr.log")).read(), 5)))
+    denied = [f"{x.get('tool_name')}: {json.dumps(x.get('tool_input'))[:150]}" for x in d.get("permission_denials") or []]
+    return {"session": d.get("session_id"), "exit": code, "seconds": round(time.time() - t0), "timed_out": timed_out,
+            "tokens": {"input": (usage.get("input_tokens") or 0) + (usage.get("cache_creation_input_tokens") or 0),
+                       "output": usage.get("output_tokens") or 0, "reasoning": 0,
+                       "cache_read": usage.get("cache_read_input_tokens") or 0},
+            "cost": round(d.get("total_cost_usd") or 0, 4), "tool_calls": d.get("num_turns") or 0, "tool_errors": 0,
+            "errors": errors, "denied": denied, "report": "" if d.get("is_error") else (d.get("result") or "")}
 
 
 def latest_run(wt, plan, task):
@@ -991,12 +1137,16 @@ def fixup_draft(wt, plan, task, measured, defects):
     return path
 
 
-def opus_reasons(task, measured, verdict, risks):
+def opus_reasons(task, measured, verdict, risks, by_claude, status="finished"):
+    """Why the orchestrator must read the diff itself. With a Claude reviewer, `review: opus` is already
+    met (the review ran on Opus at a higher effort)."""
     m = measured.get("measure") or {}
     why = []
-    if task.get("review") == "opus":
+    if task.get("review") == "opus" and not by_claude:
         why.append("plan marks it review: opus")
-    if verdict in (None, "ESCALATE"):
+    if status in ("agent_error", "timeout"):
+        why.append(f"the review run failed ({status}): rerun review once before reading it yourself")
+    elif verdict in (None, "ESCALATE"):
         why.append("reviewer escalated" if verdict else "reviewer gave no verdict")
     serious = [f.split(":")[0] for f in m.get("flags", [])
                if not f.startswith(("commit_message", "uncommitted_changes", "other_checkout_changed"))]
@@ -1016,8 +1166,11 @@ def opus_reasons(task, measured, verdict, risks):
 
 def cmd_review(args):
     plan, task, wt, base, _ = load_task(args)
-    if not shutil.which("opencode"):
-        die("opencode not on PATH")
+    model = args.model or REVIEW_MODEL
+    cmodel = claude_model(model)
+    effort = args.effort or ("xhigh" if task.get("review") == "opus" else REVIEW_EFFORT)
+    if not shutil.which("claude" if cmodel else "opencode"):
+        die(f"{'claude' if cmodel else 'opencode'} not on PATH (reviewer {model})")
     src = args.from_run or latest_run(wt, plan, task)
     if not src:
         die(f"no measured run for {task['id']}; run or check it first")
@@ -1030,14 +1183,15 @@ def cmd_review(args):
     start = measured["measure"]["start"]
     rid = args.run_id or f"{plan['name']}-{task['id'].lower()}-review"
     rdir = run_dir(wt, plan["name"], rid)
-    model = args.model or REVIEW_MODEL
     res = {"task": task["id"], "run_id": rid, "run_dir": rdir, "model": model, "reviewed_run": src,
            "head": head}
+    if cmodel:
+        res["effort"] = effort
 
     diff = git(wt, "diff", "--find-renames", f"{start}..HEAD")
     report_path = os.path.join(root, src, "report.md")
     report = open(report_path).read().strip() if os.path.isfile(report_path) else ""
-    values = {"TASK_ID": task["id"], "TITLE": task["title"], "DIGEST": digest(measured),
+    values = {"TASK_ID": task["id"], "TITLE": task["title"], "DIGEST": digest(measured, detail=True),
               "REPORT": report or "(none)", "TASK_SECTION": task["section"],
               "SHARED_CONTEXT": plan["shared_context"], "START": start[:10], "DIFF": diff}
     prompt = re.sub(r"<<([A-Z_]+)>>", lambda m: values.get(m.group(1), m.group(0)), open(REVIEW_BRIEF).read())
@@ -1049,13 +1203,18 @@ def cmd_review(args):
         res["status"] = "skipped"
     else:
         before = git(wt, "status", "--porcelain")
-        agent, escaped, _ = run_opencode(prompt, wt, model, REVIEWER_CONFIG,
-                                         f"{plan['name']} {task['id']} review", args.timeout, rdir)
+        if cmodel:
+            # Its tools can't write, so only this worktree is checked for changes, below.
+            agent, escaped = run_claude(prompt, wt, cmodel, effort, args.timeout, rdir), []
+        else:
+            agent, escaped, _ = run_opencode(prompt, wt, model, REVIEWER_CONFIG,
+                                             f"{plan['name']} {task['id']} review", args.timeout, rdir)
         with open(os.path.join(rdir, "review.md"), "w") as f:
             f.write(agent["report"])
         verdict, defects, risks, reason = parse_review(agent["report"])
         res["agent"] = {k: v for k, v in agent.items() if k not in ("report", "abs_paths", "commands")}
-        res["status"] = "timeout" if agent["timed_out"] else ("agent_error" if agent["exit"] else "finished")
+        res["status"] = ("timeout" if agent["timed_out"] else
+                         "agent_error" if agent["exit"] or agent["errors"] else "finished")
         changed = escaped + (["task worktree"] if git(wt, "rev-parse", "HEAD").strip() != head
                              or git(wt, "status", "--porcelain") != before else [])
         if changed:
@@ -1066,7 +1225,7 @@ def cmd_review(args):
     res.update(verdict=verdict, defects=defects, risks=risks, reason=reason)
     if verdict == "FIXUP":
         res["fixup_draft"] = fixup_draft(wt, plan, task, measured, defects)
-    res["opus_must_read_diff"] = opus_reasons(task, measured, verdict, risks)
+    res["opus_must_read_diff"] = opus_reasons(task, measured, verdict, risks, bool(cmodel), res["status"])
     json.dump(res, open(os.path.join(rdir, "result.json"), "w"), indent=2)
     status = ("fixup" if verdict == "FIXUP" else
               "accepted" if verdict == "ACCEPT" and not res["opus_must_read_diff"] else "opus_review")
@@ -1074,11 +1233,14 @@ def cmd_review(args):
                  fixup_draft=res.get("fixup_draft"))
 
     head_line = (f"{task['id']} review={verdict or 'NONE'} defects={len(defects)} risks={len(risks)}"
-                 f" of={src} model={model}")
+                 f" of={src} model={model}" + (f" effort={effort}" if cmodel else ""))
     if res.get("agent"):
         a = res["agent"]
-        head_line += f" tokens={a['tokens']['input']}in/{a['tokens']['output']}out time={a['seconds']}s"
+        head_line += (f" status={res['status']} tokens={a['tokens']['input']}in/{a['tokens']['output']}out"
+                      f" time={a['seconds']}s")
     print(head_line)
+    for e in (res.get("agent") or {}).get("errors", [])[:2]:
+        print(f"  error: {e[:300]}")
     print(f"  reason: {reason or '(none given)'}")
     for d in defects:
         print(f"  defect: {d}")
@@ -1152,6 +1314,8 @@ def cmd_doctor(args):
     report(bool(shutil.which("git")), "git on PATH")
     report(sys.version_info >= (3, 8), f"python {sys.version.split()[0]}")
     report(os.path.isfile(OPENCODE_CONFIG), f"worker config: {OPENCODE_CONFIG}")
+    if claude_model(REVIEW_MODEL):
+        report(bool(shutil.which("claude")), f"claude on PATH for the reviewer ({REVIEW_MODEL})")
     if not oc:
         sys.exit(1)
     ver = subprocess.run(["opencode", "--version"], capture_output=True, text=True).stdout.strip()
@@ -1208,6 +1372,7 @@ def main():
         p.add_argument("--also")
         p.add_argument("--suite", action="store_true")
         p.add_argument("--run-id")
+        p.add_argument("--no-red", action="store_true")
 
     r = sub.add_parser("run")
     common(r)
@@ -1227,6 +1392,7 @@ def main():
     common(v)
     v.add_argument("--model")
     v.add_argument("--timeout", type=int, default=REVIEW_TIMEOUT)
+    v.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"])
     v.add_argument("--from-run")
 
     rs = sub.add_parser("resolve")

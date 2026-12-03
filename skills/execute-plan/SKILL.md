@@ -1,6 +1,6 @@
 ---
 name: execute-plan
-description: Execute an implementation plan written by build-plan (`docs/<plan-name>/plan.md` plus `execution.md`). Claude Code orchestrates; each task marked `worker` runs in a fresh opencode agent on DeepSeek Flash (`opencode-go/deepseek-v4.1-flash` by default), one agent per task, in its own git worktree, with a brief built from the plan (shared context, the task section verbatim, its read_first docs inlined). A wrapper runs each task's verify commands and guard checks on the diff itself, so review trusts measured results, not the worker's report. Accepted tasks land as one commit each on `feature/<plan-name>`, re-tested after every rebase, then the plan's end-to-end checks run. Use when the user says "execute the plan", "run docs/x/plan.md", "implement the plan", "start the workers on the plan", "resume the plan" or "execute-plan", even without naming the skill. Not for writing or revising plans (use build-plan), and never merges the feature branch into the base branch or pushes unless the user asks.
+description: Execute an implementation plan written by build-plan (`docs/<plan-name>/plan.md` plus `execution.md`). Claude Code orchestrates; each task marked `worker` runs in a fresh opencode agent on DeepSeek Flash (`opencode-go/deepseek-v4.1-flash` by default), one agent per task, in its own git worktree, with a brief built from the plan. A wrapper re-runs each task's verify commands, guard checks and a red check (new tests must fail without the task's code), and a fresh Opus session reviews each diff. Accepted tasks land as one commit each on `feature/<plan-name>`, re-tested after every rebase, then the plan's end-to-end checks run. Use when the user says "execute the plan", "run docs/x/plan.md", "implement the plan", "start the workers on the plan", "resume the plan" or "execute-plan", even without naming the skill. Not for writing or revising plans (use build-plan), and never merges the feature branch into the base branch or pushes unless the user asks.
 ---
 
 # Execute plan
@@ -11,9 +11,9 @@ Run a build-plan plan to the end: every task implemented, tested, reviewed and c
 |---|---|---|
 | Orchestrator | You (Claude Code) | The whole plan folder, every digest and diff, the integration worktree |
 | Worker | `opencode run` on DeepSeek Flash, one fresh session per task, in the task's own worktree | Its brief only: the worker brief rules, Shared context, its task section, its `read_first` docs. Plus whatever it reads in its worktree |
-| Reviewer | `opencode run` on DeepSeek Pro, read-only, one session per review | The task section, Shared context, the digest, the worker's report and the diff |
+| Reviewer | `claude -p` on Opus (your Claude login), read-only, one fresh session per review | The task section, Shared context, the digest, the worker's report and the diff; it can read the worktree |
 
-The worker is fast and literal, and it reports success it hasn't checked. So you never take its report as evidence: `scripts/worker.py` re-runs the task's verify commands and checks the diff after the worker stops, and you read that digest first.
+The worker is fast and literal, and it reports success it hasn't checked. So you never take its report as evidence: `scripts/worker.py` re-runs the task's verify commands, checks the diff, and proves the new tests fail without the task's code, after the worker stops; you read that digest first. The reviewer is Opus, not a second DeepSeek model, so it doesn't share the worker's blind spots, and it runs in its own session so the diff never enters yours.
 
 ## Autonomy
 
@@ -35,7 +35,7 @@ The quality bar is unchanged. When unsure, take the stricter path (escalate the 
 | Plan | `docs/<plan-name>/plan.md`, the one the user names or the only plan in `docs/` | User names one |
 | Worker model | `opencode-go/deepseek-v4.1-flash` (the plan's `Worker model` line if it holds a full `provider/model` id) | "use model X"; `--model` per run. `deepseek/deepseek-flash` uses the direct DeepSeek API instead |
 | Escalation model | `opencode-go/deepseek-v4-pro` | User names one |
-| Reviewer model | `opencode-go/deepseek-v4-pro` | `--model` per review, or `EXECUTE_PLAN_REVIEW_MODEL` |
+| Reviewer model | `claude/opus`, effort `medium` (`xhigh` for `review: opus` tasks) | `--model claude/<model>`, or an opencode `provider/model` such as `opencode-go/deepseek-v4-pro` to spare Claude quota; `--effort`; or `EXECUTE_PLAN_REVIEW_MODEL`, `EXECUTE_PLAN_REVIEW_EFFORT` |
 | Max parallel workers | The number `execution.md` gives, else 3 | User names a number |
 | Worker timeout | 1800 s per run | `--timeout` |
 | Fix-up rounds per task | 2 | User names a number |
@@ -55,10 +55,10 @@ Call both by absolute path: `<this skill's directory>/scripts/...`. Below they'r
 | `plan.py brief <plan.md> Tn [--notes F] [--out F]` | The exact brief a worker gets. Read it once per task before launch |
 | `worker.py doctor [--live]` | Preflight: opencode, model available, worker deny rules load; `--live` also runs a 1-file smoke task |
 | `worker.py baseline --plan P --worktree W` | Record typecheck, lint and whole-suite exit codes on the feature branch before any task |
-| `worker.py run --plan P --task Tn --worktree W [--notes F] [--also T1,T2] [--suite]` | Install, run the worker, then measure. Prints a digest |
+| `worker.py run --plan P --task Tn --worktree W [--notes F] [--also T1,T2] [--suite]` | Install, run the worker, then measure (verify, guard flags, red check). Prints a digest |
 | `worker.py run ... --session S --message F --run-id <id>` | Fix-up round in the same opencode session |
-| `worker.py check --plan P --task Tn --worktree W [--also ...] [--suite]` | Measure without a worker: after your own edits, for `opus` tasks |
-| `worker.py review --plan P --task Tn --worktree W` | First-pass review of the latest run on DeepSeek Pro: verdict, defects, fix-up draft (Stage 4) |
+| `worker.py check --plan P --task Tn --worktree W [--also ...] [--suite] [--no-red]` | Measure without a worker: after your own edits, for `opus` tasks |
+| `worker.py review --plan P --task Tn --worktree W [--model M] [--effort E]` | Review of the latest run in a fresh Opus session: verdict, defects, fix-up draft (Stage 4) |
 | `worker.py gate --plan P --task Tn --worktree W` | Run a gated task's `gate:` commands (live runs, calibration, benchmarks) and list its manual steps |
 | `worker.py land --plan P --task Tn --worktree W` | Integrate an accepted task: squash, rebase, re-test, fast-forward, clean up (Stage 5) |
 | `worker.py resolve --plan P --task Tn --worktree W [--model M] [--session S]` | A worker resolves a rebase conflict; the wrapper builds its brief, continues the rebase and measures (Stage 5) |
@@ -70,8 +70,11 @@ Call both by absolute path: `<this skill's directory>/scripts/...`. Below they'r
 T3 status=finished worker=DONE verify=pass (3/3) flags=1 commits=1 diff=+120/-8 in 4 files tokens=22967in/2982out cost=$0.0 time=78s session=ses_...
   flag: test_names_not_in_diff: "rejects empty input"
   pass  [T3] pnpm vitest run src/export/csv.test.ts  (exit 0, 2.1s)
+  red-check red: 1/1 test commands fail with the task's code reverted (3 files) and its tests kept
   results: <repo>/.git/execute-plan/<plan>/<run-id>
 ```
+
+The red check runs once verify passes: it puts back the pre-task version of every non-test file the task changed, keeps its tests, and runs the verify commands that name a test file the task changed (all its verify commands if none do). `red` means they fail, so the tests depend on the change. `green` adds the flag `tests_pass_without_change`: those tests pass either way. It's skipped (and says why) for a task that changed only tests or left uncommitted edits, and the worktree is restored to HEAD afterwards. `--no-red` turns it off for a run.
 
 Results live in the repo's git common dir, `.git/execute-plan/<plan-name>/<run-id>/`, so they're never tracked and every worktree shares them: `prompt.md` (what the worker got), `report.md` (what it said), `result.json` (what was measured), `verify/*.log`, `transcript.jsonl`, `setup.log`. Run ids: `<plan>-t3`, `<plan>-t3-fix1`, `<plan>-t3-conflict1`. The same directory holds `state.json`, which every `worker.py` command keeps current (below).
 
@@ -111,7 +114,7 @@ What the worker gets, so you don't add it again: the brief template from `execut
 
 ## Stage 4: Review
 
-A first-pass reviewer on DeepSeek Pro reads every diff; you read the digest and its verdict, and the full diff only when the verdict or the measurements say so. Your context is the expensive part of the run: don't open a diff, log or source file the decision doesn't need.
+A fresh Opus session reviews every diff; you read the digest and its verdict, and the full diff only when the review prints an `opus:` line. Your context is the expensive part of the run: each review reads the brief and diff once in its own session, while anything you open is re-read on every later call of yours. Don't open a diff, log or source file the decision doesn't need.
 
 1. Handle these straight from the digest, without a review:
 
@@ -129,14 +132,14 @@ A first-pass reviewer on DeepSeek Pro reads every diff; you read the digest and 
    worker.py review --plan <plan.md> --task Tn --worktree <task worktree>
    ```
 
-   It reviews the task's latest measured run and prints `review=ACCEPT | FIXUP | ESCALATE`, its defects and risks, a filled fix-up draft for FIXUP, and an `opus:` line with the reasons when you must read the diff yourself (the plan marks the task `review: opus`, the reviewer escalated or gave no verdict, it accepted despite failing verify or flags, the task has a gate, or a tool path left the worktree).
+   It reviews the task's latest measured run and prints `review=ACCEPT | FIXUP | ESCALATE`, its defects and risks, a filled fix-up draft for FIXUP, and an `opus:` line with the reasons when you must act yourself: the review run failed (rerun it once), the reviewer escalated or gave no verdict, it accepted despite failing verify or flags (`tests_pass_without_change` included), the task has a gate, or a tool path left the worktree. With a non-Claude reviewer, `review: opus` tasks get an `opus:` line too.
 
 3. Decide:
 
    | Review | Action |
    |---|---|
-   | `ACCEPT`, no `opus:` line | Land it (Stage 5). Exception: the first ACCEPT of each session, read the diff anyway, to catch a reviewer that passes everything |
-   | `FIXUP`, no `opus:` line | Read the defects. Delete any that are wrong from the draft, add any you know of, then run the fix-up round with the draft as `--message` |
+   | `ACCEPT`, no `opus:` line | Land it (Stage 5). With a non-Claude reviewer, read the diff of the first ACCEPT each session anyway, to catch a reviewer that passes everything |
+   | `FIXUP`, no `opus:` line | Run the fix-up round with the draft as `--message`. Edit the draft only to add a defect you know of, or drop one that contradicts the plan or a note |
    | Any `opus:` line | Read `references/review.md` (first time only) and review it yourself: `report.md`, then the diff (`git -C <task worktree> diff <start>..HEAD`, `start` in `result.json`), using the reviewer's defects and risks as leads. A `verify=check` line: open each listed `verify/*.log` and compare it with the `expect:` |
 
    Gated tasks: once the diff is accepted, run the gate (below) before landing.
@@ -216,4 +219,4 @@ Without `delegate_task` (outside T3 Code), the first session runs Stages 1 and 2
 
 ## What this skill can and cannot conclude
 
-A passing digest shows the task's own verify commands passed in its worktree after the worker stopped, and the guard flags found no edits outside its files, no removed assertions, skip markers or stubs, and every named test somewhere in the diff. It doesn't show the tests are good: that's your diff review. The suite run after each rebase shows merged tasks still pass together. The E2E checks show the feature works as the plan defined it; anything the plan didn't specify is untested, and manual checks stay unverified until someone runs them. Token counts come from opencode's own reports; cost reads $0 on subscription providers.
+A passing digest shows the task's own verify commands passed in its worktree after the worker stopped, and the guard flags found no edits outside its files, no removed assertions, skip markers or stubs, and every named test somewhere in the diff. A `red` red check shows the task's test commands fail without its code; that can be only because a new name doesn't exist yet, so it doesn't show each assertion is meaningful. That's the reviewer's job, and an Opus review is one careful reading, not a proof. The suite run after each rebase shows merged tasks still pass together. The E2E checks show the feature works as the plan defined it; anything the plan didn't specify is untested, and manual checks stay unverified until someone runs them. Token counts come from opencode's own reports; cost reads $0 on subscription providers.
