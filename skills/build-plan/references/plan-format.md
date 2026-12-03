@@ -6,7 +6,7 @@
 
 | Section | Contents | Why |
 |---|---|---|
-| Header lines | Plan name, base branch, feature branch, worker model | The orchestrator reads these to set up the run |
+| Header lines | Plan name, base branch, feature branch, worker model, max parallel | The orchestrator reads these to set up the run |
 | Goal | 2 to 5 lines: what the feature does, as observable outcomes | Gives every worker the purpose behind its task |
 | Scope | In scope and out of scope, as bullets | Stops workers adding nearby features |
 | Constraints and assumptions | Defaults chosen for open questions, compatibility rules, performance limits | The user corrects these on review; workers obey them |
@@ -14,6 +14,7 @@
 | Task overview | Table from `check-plan.sh --table` | The orchestrator's map of dependencies and waves |
 | Tasks | One section per task | Pasted into that task's brief |
 | End-to-end verification | Checks run once every task is merged | Proves the feature, not just the parts |
+| Execution notes (optional) | Slow suites, costly live checks, tests that must not run in parallel | For the orchestrator only; workers never see it |
 
 ## Shared context
 
@@ -41,10 +42,10 @@ Everything every task needs, nothing only one task needs (that goes in the task)
 | `context` | yes | Interfaces consumed and produced, written as code; existing code to change or copy, with file:line in backticks (`src/a.py:12-30`, or `:40-52` after a path on the same line) so the checker can verify it; constants, names and messages to use verbatim |
 | `steps` | yes | Numbered. One action each, naming the file, function and behaviour |
 | `test_cases` | yes | The tests to add: name, setup or input, expected result. `none: <reason>` only when the task has no behaviour to test (pure config, a type-only change covered by typecheck) |
-| `acceptance` | yes | Observable outcomes the orchestrator checks against the diff and the command output |
+| `acceptance` | no | Observable outcomes that `test_cases` and `verify` don't already prove, checked by the reviewer against the diff ("the old endpoint still returns 200"). Leave it out when they would only repeat the tests |
 | `verify` | yes | Numbered exact commands, each with `expect:` and the output that proves success. Then any manual check, marked `Manual:` |
 | `gate` | no | Checks only the orchestrator runs, after the diff is accepted and before it lands: live runs against real services, calibration, benchmarks, listening or looking at output. Numbered like `verify` (command, `expect:`), then `Manual:` steps. Left out of the worker's brief, so the worker's `verify` must still prove the code offline |
-| `out_of_scope` | yes | Nearby things not to touch, especially ones a worker might helpfully fix |
+| `out_of_scope` | no | Tempting neighbours inside or next to the listed `files` that a worker might helpfully fix. `files` already blocks edits elsewhere |
 
 ## Rules
 
@@ -53,7 +54,7 @@ Everything every task needs, nothing only one task needs (that goes in the task)
 3. **Small.** One concern, about 5 files or fewer, about 300 changed lines or fewer. Split anything bigger: interface first, then implementation, then callers. Cheap models degrade fast on large tasks.
 4. **Testable alone.** After its dependencies are merged, a task's verify commands pass with only its own changes added. They must not need running services, secrets or the internet unless the task says how to start them locally. Scope them to the task (`vitest run src/export`); the orchestrator runs the whole suite after each merge.
 5. **Named expectations.** Say which new tests must exist and pass, and quote the output that proves it. That stops a worker passing by writing no tests.
-6. **Overlap is allowed.** Tasks in the same wave may touch the same file; the orchestrator resolves conflicts at merge time. Accurate `files` lists let it predict them, so prefer splitting along file lines when the split is natural.
+6. **Overlap is allowed, but costs a rerun.** Tasks in the same wave may touch the same file. When the second one's rebase conflicts, execute-plan reruns it from the new feature tip, so prefer splitting along file lines when the split is natural.
 7. **One commit per task.** Each task lands as exactly one commit, subject `T<n>: <title>`, with the trailer `Plan: <plan-name>`. Update mode finds done tasks by this trailer.
 8. **No doc-only tasks.** Code comments and docstrings belong to the task that writes the code.
 9. **No history.** Present tense, current design only. No "we decided", "originally", "changed from".

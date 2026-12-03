@@ -1,17 +1,17 @@
 ---
 name: build-plan
-description: Write a detailed technical implementation plan for a feature, or update an existing one, as a folder of docs under `docs/<plan-name>/`. The plan breaks the feature into dependent tasks with clear outcomes, each self-contained enough for a separate, cheaper coding agent (DeepSeek 4.1 Flash by default) to implement and test on its own, with detailed verification steps per task, one commit per task, a merge and conflict protocol for parallel tasks, and an end-to-end verification once every task lands. Supporting design docs, interface contracts and library references go in the same folder. Use when the user says "write an implementation plan", "build a plan for", "plan this feature", "break this into tasks for agents", "technical plan", "design doc and task breakdown", "update the plan in docs/x", "add tasks to the plan" or "revise the plan", even if they don't say "build-plan". Plans only: it does not implement the tasks; execute-plan runs a finished plan with opencode workers.
+description: Write a detailed technical implementation plan for a feature, or update an existing one, as a folder of docs under `docs/<plan-name>/`. The plan breaks the feature into dependent tasks with clear outcomes, each self-contained enough for a separate, cheaper coding agent (DeepSeek 4.1 Flash by default) to implement and test on its own, with detailed verification steps per task, one commit per task, and an end-to-end verification once every task lands. Supporting design docs, interface contracts and library references go in the same folder. Use when the user says "write an implementation plan", "build a plan for", "plan this feature", "break this into tasks for agents", "technical plan", "design doc and task breakdown", "update the plan in docs/x", "add tasks to the plan" or "revise the plan", even if they don't say "build-plan". Plans only: it does not implement the tasks; execute-plan runs a finished plan with opencode workers.
 ---
 
 # Build plan
 
-Write a plan that Opus can orchestrate and a cheaper worker model can execute task by task without ever seeing this conversation. The output is a folder, `docs/<plan-name>/`, holding the main plan, an execution runbook and any supporting docs.
+Write a plan that Opus can orchestrate and a cheaper worker model can execute task by task without ever seeing this conversation. The output is a folder, `docs/<plan-name>/`, holding the main plan and any supporting docs. How the plan is run (worktrees, review, rebase, landing) belongs to execute-plan, not to the plan.
 
 Two readers shape every rule here:
 
 | Reader | Sees | Needs |
 |---|---|---|
-| Orchestrator (Claude Code, Opus) | The whole folder | The dependency graph, waves, file lists, verify commands, merge protocol, E2E check |
+| Orchestrator (Claude Code, Opus) | The whole folder | The dependency graph, waves, file lists, verify commands, gates, E2E check |
 | Worker (DeepSeek 4.1 Flash by default), one fresh agent per task | The brief: Shared context, one task section, and the files that task lists under `read_first` | Every decision already made, exact paths and signatures, exact commands with expected output |
 
 The worker is fast and cheap but literal: it fills gaps by guessing, invents APIs it hasn't been shown, and reports success it hasn't checked. So the plan makes every design decision itself, writes interfaces out as code, and defines "done" as commands whose output anyone can check. Read `references/writing-for-workers.md` before writing any task.
@@ -28,15 +28,13 @@ Out of scope: implementing tasks, executing the plan, tasks that only write docu
 | Repo | Current repo (`git rev-parse --show-toplevel`) | |
 | Worker model | `deepseek-4.1-flash` | "the worker is X" |
 | Base branch | Current branch | User names one |
-| Max parallel tasks | 3 | User names a number |
-| Worktree root (`{worktree-root}` in `execution.md`) | The location the repo's AGENTS.md or CLAUDE.md sets for worktrees, else the repo's parent directory | User names one |
+| Max parallel tasks (`- Max parallel:` in the plan header) | 3 | User names a number |
 
 ## Output
 
 ```
 docs/<plan-name>/
   plan.md          # always: goal, scope, shared context, task overview, tasks, E2E verification
-  execution.md     # always: orchestrator runbook, worker brief, review and merge protocol
   design.md        # when there is architecture or data flow worth a diagram
   interfaces.md    # when two or more tasks share types, signatures, schemas or API contracts
   e2e.md           # when the E2E check needs scripts, fixtures or more than about 10 steps
@@ -85,16 +83,12 @@ Read `references/plan-format.md` for the field rules and `references/writing-for
 ## Stage 5: Design the verification
 
 1. Per task: name the test cases the task must add (name, setup or input, expected result), then give exact verify commands with expected results, scoped to the task. A worker can only prove its work through commands, so "tests pass" is never enough: say which tests, and what output.
-2. Add a negative check where the feature could break something nearby, for example the old endpoint still returns the same response, or a grep finds no remaining calls to a replaced function. File scope and untouched tests are checked by the orchestrator for every task (`execution.md`, section 3), so don't repeat those.
+2. Add a negative check where the feature could break something nearby, for example the old endpoint still returns the same response, or a grep finds no remaining calls to a replaced function. File scope and untouched tests are checked by execute-plan for every task, so don't repeat those.
 3. End-to-end: write the checks that prove the whole feature works once every task is merged: the full test suite, build, typecheck and lint across the branch, then scenario checks that cross task boundaries (commands, requests, CLI runs, UI steps), each with expected output. List anything that needs a running service, a browser or a human separately, with exact steps.
 
 ## Stage 6: Write and check
 
-1. Write `plan.md` from `templates/plan.md`, filling every `{PLACEHOLDER}`, and write the supporting docs. Write `execution.md` with the script, without reading `templates/execution.md`: it takes the plan name, title, base branch and worker model from `plan.md`'s header. Put repo-specific runbook notes (environment exports, slow suites, costly live checks) in a file and pass it as `--notes`; they land under `## Repo notes`.
-
-   ```bash
-   python3 <this skill's directory>/scripts/fill-execution.py docs/<plan-name>/plan.md --worktree-root <dir> [--max-parallel 3] [--notes <file>]
-   ```
+1. Write `plan.md` from `templates/plan.md`, filling every `{PLACEHOLDER}`, and write the supporting docs. Repo-specific notes for the orchestrator alone (slow suites, costly live checks, tests that must not run in parallel) go under `## Execution notes`; anything a worker also needs, such as environment exports, goes in Shared context.
 
 2. Run the checker and fix every ERROR. Paste its `--table` output into the Task overview section.
 
@@ -110,8 +104,8 @@ Read `references/plan-format.md` for the field rules and `references/writing-for
    python3 <this skill's directory>/scripts/cold-read.py docs/<plan-name>/plan.md [--tasks T2,T5]
    ```
 
-   It fills `prompts/cold-reader.md`, prints each batch's report and a per-task verdict summary, and costs no Claude usage. Fix every blocking question in the plan, not in chat, then re-run the checker, then re-run `cold-read.py --tasks` on the tasks that had blocking questions to confirm the fixes. If the script exits 1 (opencode missing, auth or quota error, timeout), fall back for the failed batches: one sub-agent per batch with `model: haiku` and the same prompt, filling `{PLAN_DIR}` (absolute path to the folder), `{TASK_IDS}` and `{WORKER_MODEL}`.
-4. Re-read `plan.md` once yourself as the orchestrator: could you run it from `execution.md` alone, tomorrow, with this conversation gone?
+   It fills `prompts/cold-reader.md`, prints each batch's report and a per-task verdict summary, and costs no Claude usage. Fix every blocking question in the plan, not in chat, then re-run the checker, then re-run `cold-read.py --tasks` on the tasks that had blocking questions to confirm the fixes. If the script exits 1 (opencode missing, auth or quota error, timeout), fix opencode and re-run the failed batches with `--tasks`: execute-plan needs a working opencode anyway.
+4. Re-read `plan.md` once yourself as the orchestrator: could you run it with execute-plan alone, tomorrow, with this conversation gone?
 
 ## Keeping Opus context small
 
@@ -119,7 +113,7 @@ Every call you make re-reads the whole conversation, so the number of calls cost
 
 - Issue independent reads and commands together, in one parallel batch, not one per turn.
 - Apply every fix from one checker or cold-read round in a single edit script, and chain the checker after it in the same command (`python3 fix.py && bash check-plan.sh ...`), not a separate call per fix.
-- Don't read a file you only pass to a script (`templates/execution.md`, `prompts/cold-reader.md`).
+- Don't read a file you only pass to a script (`prompts/cold-reader.md`).
 
 ## Stage 7: Update mode
 

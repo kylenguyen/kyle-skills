@@ -21,7 +21,7 @@ For each task, imagine implementing it literally. Report a problem when:
 - it uses another task's output without writing that interface out;
 - a file:line pointer is wrong or the file doesn't exist and isn't marked `(new)`;
 - a `test_cases` entry has no concrete input or expected result;
-- a `verify` command has no `expect:`, or its expected output wouldn't prove the acceptance criteria;
+- a `verify` command has no `expect:`, or its expected output wouldn't prove the task's outcome;
 - the steps would change a file not listed in `files`;
 - it is too big to do in one sitting: more than about 5 files, 300 changed lines, or several unrelated concerns.
 

@@ -92,7 +92,7 @@ function err(m) { errors[++ne] = m }
 function warn(m) { warnings[++nw] = m }
 
 BEGIN {
-  nreq = split("depends_on executor files context steps test_cases acceptance verify out_of_scope", req, " ")
+  nreq = split("depends_on executor files context steps test_cases verify", req, " ")
   nt = 0; ne = 0; nw = 0; cur = ""; section = ""
 }
 

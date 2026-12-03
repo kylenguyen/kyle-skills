@@ -7,7 +7,6 @@ Everything in `docs/<plan-name>/` is read by the orchestrator, and parts of it b
 | File | Contents |
 |---|---|
 | `plan.md` | From `templates/plan.md`. Format in `references/plan-format.md` |
-| `execution.md` | From `templates/execution.md`: the orchestrator's runbook, with the worker brief filled in for this repo |
 
 ## When needed
 

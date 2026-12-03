@@ -4,7 +4,7 @@
 - Base branch: `{base}`
 - Feature branch: `feature/{plan-name}`
 - Worker model: `{worker-model}`
-- Runbook: [execution.md](execution.md)
+- Max parallel: `{max-parallel}`
 
 ## Goal
 
@@ -63,10 +63,10 @@ Out of scope:
 - test_cases:
   - "{test name}": {setup or input} gives {expected result}.
 - acceptance:
-  - {Observable outcome}
+  - {Optional: an outcome test_cases and verify don't already prove}
 - verify:
   1. `{command}` → expect: {exit code and decisive output}
-- out_of_scope: {nearby things not to touch}
+- out_of_scope: {Optional: tempting neighbours not to touch}
 
 ### T2: {Imperative title}
 - depends_on: [T1]
@@ -78,11 +78,8 @@ Out of scope:
   1. {...}
 - test_cases:
   - {...}
-- acceptance:
-  - {...}
 - verify:
   1. {...}
-- out_of_scope: {...}
 
 ## End-to-end verification
 
@@ -102,3 +99,7 @@ Feature scenarios:
 
 Manual or service-dependent checks:
 1. {Exact steps and expected result, or delete this list if there are none}
+
+## Execution notes
+
+- {For the orchestrator only: slow suites, costly live checks, tests that must not run in parallel. Delete the section if there are none.}
