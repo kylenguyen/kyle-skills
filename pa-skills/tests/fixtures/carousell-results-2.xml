@@ -1,0 +1,42 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+<node index="0" text="" resource-id="com.thecarousell.Carousell:id/content" class="android.widget.FrameLayout" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[0,0][1080,2160]">
+<node index="0" text="@QUERY@" resource-id="com.thecarousell.Carousell:id/csv_et_input" class="android.widget.EditText" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[198,127][684,231]" />
+<node index="0" text="" resource-id="com.thecarousell.Carousell:id/filter_button" class="android.widget.LinearLayout" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[795,295][1047,398]">
+<node index="0" text="Filter" resource-id="" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[839,317][953,376]" />
+</node>
+<node index="0" text="1,000+ results in" resource-id="com.thecarousell.Carousell:id/count" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[99,457][510,524]" />
+<node index="0" text="" resource-id="com.thecarousell.Carousell:id/grid_product" class="android.widget.GridView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[0,557][1080,2160]">
+<node index="0" text="" resource-id="com.thecarousell.Carousell:id/card_product" class="android.view.ViewGroup" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[22,557][540,1000]">
+<node index="0" text="Fake Crucial DDR5 16GB SODIMM 5600 laptop ram" resource-id="com.thecarousell.Carousell:id/text_attribute_1" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[22,557][540,1000]" />
+<node index="0" text="S$90" resource-id="com.thecarousell.Carousell:id/text_attribute_2" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[22,557][540,1000]" />
+<node index="0" text=" · Lightly used" resource-id="com.thecarousell.Carousell:id/text_attribute_addition" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[22,557][540,1000]" />
+<node index="0" text="fake_seller_c" resource-id="com.thecarousell.Carousell:id/text_user" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[22,557][540,1000]" />
+</node>
+<node index="0" text="" resource-id="com.thecarousell.Carousell:id/card_product" class="android.view.ViewGroup" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,557][1058,900]">
+<node index="0" text="Fake Samsung DDR5 16GB SODIMM 4800" resource-id="com.thecarousell.Carousell:id/text_attribute_1" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,557][1058,900]" />
+<node index="0" text="S$85" resource-id="com.thecarousell.Carousell:id/text_attribute_2" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,557][1058,900]" />
+<node index="0" text=" · Well used" resource-id="com.thecarousell.Carousell:id/text_attribute_addition" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,557][1058,900]" />
+<node index="0" text="fake_seller_d" resource-id="com.thecarousell.Carousell:id/text_user" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,557][1058,900]" />
+</node>
+<node index="0" text="" resource-id="com.thecarousell.Carousell:id/card_product" class="android.view.ViewGroup" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,900][1058,1700]">
+<node index="0" text="a month ago" resource-id="com.thecarousell.Carousell:id/text_above_fold" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,900][1058,1700]" />
+<node index="0" text="Fake DDR5 8GB SODIMM" resource-id="com.thecarousell.Carousell:id/text_attribute_1" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,900][1058,1700]" />
+<node index="0" text="S$40" resource-id="com.thecarousell.Carousell:id/text_attribute_2" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,900][1058,1700]" />
+<node index="0" text="fake_seller_g" resource-id="com.thecarousell.Carousell:id/text_user" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,900][1058,1700]" />
+</node>
+<node index="0" text="" resource-id="com.thecarousell.Carousell:id/card_product" class="android.view.ViewGroup" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[22,1000][540,1800]">
+<node index="0" text="3 weeks ago" resource-id="com.thecarousell.Carousell:id/text_above_fold" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[22,1000][540,1800]" />
+<node index="0" text="Fake DDR5 32GB SODIMM kit 2x16GB 5600" resource-id="com.thecarousell.Carousell:id/text_attribute_1" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[22,1000][540,1800]" />
+<node index="0" text="S$150" resource-id="com.thecarousell.Carousell:id/text_attribute_2" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[22,1000][540,1800]" />
+<node index="0" text="fake_seller_f" resource-id="com.thecarousell.Carousell:id/text_user" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[22,1000][540,1800]" />
+</node>
+<node index="0" text="" resource-id="com.thecarousell.Carousell:id/card_product" class="android.view.ViewGroup" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,1700][1058,2160]">
+<node index="0" text="over a year ago" resource-id="com.thecarousell.Carousell:id/text_above_fold" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,1700][1058,2160]" />
+<node index="0" text="Fake DDR5 4GB SODIMM old stock" resource-id="com.thecarousell.Carousell:id/text_attribute_1" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,1700][1058,2160]" />
+<node index="0" text="S$20" resource-id="com.thecarousell.Carousell:id/text_attribute_2" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,1700][1058,2160]" />
+<node index="0" text="fake_seller_h" resource-id="com.thecarousell.Carousell:id/text_user" class="android.widget.TextView" package="com.thecarousell.Carousell" content-desc="" selected="false" bounds="[540,1700][1058,2160]" />
+</node>
+</node>
+</node>
+</hierarchy>
