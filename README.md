@@ -10,8 +10,6 @@ A collection of [Agent Skills](https://docs.claude.com/en/docs/claude-code/skill
 | [execute-plan](skills/execute-plan/SKILL.md) | Executes a build-plan plan from `docs/<plan-name>/`. A script (`worker.py auto`) runs each worker task in a fresh opencode agent on DeepSeek Flash, one agent per task in its own git worktree, with a brief built from the plan; re-runs its verify commands and checks the diff (files outside scope, removed assertions, skip markers, stubs, missing named tests) plus a red check that the new tests fail without the code; has a fresh Opus session review each diff; sends fix-ups back to the worker's session; and lands accepted tasks as one commit each on `feature/<plan-name>`, re-tested with the whole suite after every rebase. Claude Code handles only what the script parks, then runs the plan's end-to-end checks. Never merges or pushes unless asked. |
 | [tighten-docs](skills/tighten-docs/SKILL.md) | Simplifies the wording of docs and instructions in a repo or directory (READMEs, AGENTS.md, SKILL.md and prompts, templates, code comments). Cuts filler, repetition and historical trails, then checks that no command, path, number, placeholder or trigger phrase was lost and has a reviewer sub-agent confirm agent instructions still behave the same. Edits in place, never commits. |
 
-`pa-skills/` holds Hermes Agent skills for a personal-assistant host, not Claude Code skills; see [pa-skills/README.md](pa-skills/README.md).
-
 ## Installation
 
 ### Prerequisites
@@ -103,7 +101,6 @@ skills/
     references/     # rubrics, schemas, policies the skill reads on demand
     templates/      # output templates
     scripts/        # executables some skills run (shell scripts, Dockerfiles)
-pa-skills/          # Hermes skills for pa1, deployed by the sovrin repo (pa-skills/README.md)
 ```
 
 See [AGENTS.md](AGENTS.md) for conventions when adding or editing skills.

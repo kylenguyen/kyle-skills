@@ -17,8 +17,6 @@ skills/<skill-name>/
   scripts/        # executables the skill runs (shell scripts, Dockerfiles, adapters)
 ```
 
-`pa-skills/` is different: Hermes Agent skills for pa1, deployed from a commit the sovrin repo pins, with their own tests. Read `pa-skills/README.md` before changing them, and run `bash pa-skills/tests/run.sh`.
-
 Users install a skill by symlinking or copying `skills/<skill-name>/` into `~/.claude/skills/` or a project's `.claude/skills/` (see README.md). A skill folder must therefore be self-contained: never reference files outside its own directory.
 
 ## Skill conventions
