@@ -33,9 +33,9 @@ When unsure, take the stricter path (read the diff, run another fix-up) rather t
 | Input | Default | Changed by |
 |---|---|---|
 | Plan | `docs/<plan-name>/plan.md`, the one the user names or the only plan in `docs/` | User names one |
-| Worker model | `opencode-go/deepseek-v4.1-flash` (the plan's `Worker model` line if it holds a full `provider/model` id; a task's `model:` overrides it) | "use model X"; `EXECUTE_PLAN_MODEL` |
+| Worker model | `opencode-go/deepseek-v4.1-flash` (the plan's `Worker model` line if it holds a full `provider/model` id) | "use model X"; `EXECUTE_PLAN_MODEL` |
 | Escalation model (fix-up round 2) | `opencode-go/deepseek-v4-pro` | `--escalation-model`, `EXECUTE_PLAN_ESCALATION_MODEL` |
-| Reviewer | `claude/opus`, effort `medium` (`xhigh` for `review: opus` tasks) | `EXECUTE_PLAN_REVIEW_MODEL`, `EXECUTE_PLAN_REVIEW_EFFORT` |
+| Reviewer | `claude/opus`, effort `medium` (`high` for `review: opus` tasks) | `EXECUTE_PLAN_REVIEW_MODEL`, `EXECUTE_PLAN_REVIEW_EFFORT` |
 | Max parallel workers | The plan's `Max parallel` line, else 3 | `--max-parallel` |
 | Fix-up rounds per task | 2 | `--rounds` |
 | Worker timeout | 1800 s per run | `--timeout` |

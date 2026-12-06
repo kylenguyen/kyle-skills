@@ -26,7 +26,7 @@ Out of scope: implementing tasks, executing the plan, tasks that only write docu
 | Plan name | Short kebab-case slug from the feature (`order-export`) | User names it, or points at an existing `docs/<name>/` |
 | Mode | `create`; `update` if `docs/<plan-name>/plan.md` exists or the user points at a plan | "start over", "rewrite the plan": `create`, replacing the folder after confirming |
 | Repo | Current repo (`git rev-parse --show-toplevel`) | |
-| Worker model | `deepseek-4.1-flash` | "the worker is X" |
+| Worker model | `opencode-go/deepseek-v4.1-flash` | "the worker is X" |
 | Base branch | Current branch | User names one |
 | Max parallel tasks (`- Max parallel:` in the plan header) | 3 | User names a number |
 
@@ -92,7 +92,6 @@ Read `references/plan-format.md` for the field rules and `references/writing-for
 4. Keep tasks on the worker; move only the part that needs Opus:
    - Needs a live service, secrets, calibration against real output, or a human judgement (listen, look, benchmark): `executor: worker` with a `gate:` holding that part. The worker writes the code and offline tests.
    - Touches auth, payments, security or data that a subtle bug would damage: `executor: worker` with `review: opus`.
-   - Hard but fully specified: `executor: worker` with `model: opencode-go/deepseek-v4-pro`.
    - Routine, with its rules in the design docs: `executor: worker` with `spec: outcome`.
    - `executor: opus` only when writing the code itself needs judgement the plan can't pre-make, or the task is smaller than its own brief (under about 30 lines).
 5. Number tasks `T1`, `T2`, … in a valid execution order.

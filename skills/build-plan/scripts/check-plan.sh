@@ -136,7 +136,6 @@ cur != "" && /^- [a-z_]+:/ {
   else if (f == "executor") execs[cur] = v
   else if (f == "files") filesv[cur] = v
   else if (f == "review") reviews[cur] = v
-  else if (f == "model") models[cur] = v
   else if (f == "spec") specs[cur] = v
   else if (v != "") body[cur, f] = 1
   next
@@ -169,8 +168,8 @@ END {
       err(id ": spec must be \"outcome\" (or leave the field out), got \"" specs[id] "\"")
     if (specs[id] == "outcome" && e == "opus")
       warn(id ": spec outcome on an opus task has no effect; it is for worker tasks")
-    if ((id, "model") in has && models[id] !~ /^`?[^ \/`]+\/[^ `]+`?$/)
-      err(id ": model must be a full provider/model id, got \"" models[id] "\"")
+    if ((id, "model") in has)
+      err(id ": model: is no longer supported; every worker task runs on the Worker model in the plan header")
     if ((id, "gate") in has && !((id, "gate") in body))
       err(id ": field \"gate\" is empty (leave it out if the task has no gate)")
     if ((id, "gate") in has && e == "opus")

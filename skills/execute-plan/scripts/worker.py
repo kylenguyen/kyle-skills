@@ -38,7 +38,7 @@ check    measures DIR against the task without an agent: commits and diff since 
 baseline runs the plan's typecheck, lint and whole suite in DIR and records the exit codes, so
          later --suite results can tell new failures from old ones.
 review   reviews the latest run's whole diff on Opus by default (`claude -p`, read-only, on the
-         user's Claude login; effort medium, xhigh for `review: opus` tasks), or on an opencode model
+         user's Claude login; effort medium, high for `review: opus` tasks), or on an opencode model
          with --model provider/model; prints its verdict (ACCEPT, FIXUP or ESCALATE), its defects, a
          filled fix-up draft for FIXUP, and why the orchestrator must still read the diff, if it must.
 gate     runs the task's gate: commands (live runs, calibration, benchmarks) in DIR, each with a
@@ -111,11 +111,9 @@ def run_dir(wt, plan_name, run_id):
     return d
 
 
-def resolve_model(arg, plan, task=None):
+def resolve_model(arg, plan):
     if arg:
         return arg
-    if task and task.get("model") and "/" in task["model"]:
-        return task["model"]
     wm = plan.get("worker_model") or ""
     return wm if "/" in wm else DEFAULT_MODEL
 
@@ -537,7 +535,7 @@ def cmd_run(args):
         die("opencode not on PATH")
     rid = args.run_id or f"{plan['name']}-{task['id'].lower()}"
     rdir = run_dir(wt, plan["name"], rid)
-    model = resolve_model(args.model, plan, task)
+    model = resolve_model(args.model, plan)
     res = {"task": task["id"], "run_id": rid, "run_dir": rdir, "model": model, "worktree": wt}
 
     if args.message:
@@ -937,7 +935,7 @@ def cmd_review(args):
     plan, task, wt, base = load_task(args)
     model = args.model or REVIEW_MODEL
     cmodel = claude_model(model)
-    effort = args.effort or ("xhigh" if task.get("review") == "opus" else REVIEW_EFFORT)
+    effort = args.effort or ("high" if task.get("review") == "opus" else REVIEW_EFFORT)
     if not shutil.which("claude" if cmodel else "opencode"):
         die(f"{'claude' if cmodel else 'opencode'} not on PATH (reviewer {model})")
     src = args.from_run or latest_run(wt, plan, task)

@@ -74,7 +74,7 @@ def parse_fields(body):
     return {k: "\n".join(v).strip("\n") for k, v in fields.items()}
 
 
-ORCHESTRATOR_FIELDS = ("gate", "review", "model")
+ORCHESTRATOR_FIELDS = ("gate", "review")
 
 
 def strip_fields(body, names):
@@ -195,7 +195,9 @@ def parse_plan(path):
         if not m:
             continue
         f = parse_fields(body)
-        # gate, review and model are for the orchestrator; the worker's brief leaves them out.
+        if "model" in f:
+            die(f"{path}: {m.group(1)}: model: is no longer supported; every worker task runs on the Worker model in the plan header")
+        # gate and review are for the orchestrator; the worker's brief leaves them out.
         brief_body = strip_fields(body, ORCHESTRATOR_FIELDS)
         deps = re.findall(r"T\d+", f.get("depends_on", ""))
         tasks.append({
@@ -209,7 +211,6 @@ def parse_plan(path):
             "test_names": parse_test_names(f.get("test_cases", "")),
             "gate": parse_verify(f.get("gate", "")),
             "review": f.get("review", "").strip() or None,
-            "model": f.get("model", "").strip().strip("`") or None,
             "spec": f.get("spec", "").strip().strip("`") or "full",
             "section": f"### {heading}\n{brief_body.strip(chr(10))}",
             "full_section": f"### {heading}\n{body.strip(chr(10))}",
