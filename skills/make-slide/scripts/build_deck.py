@@ -14,7 +14,7 @@ is nearly full or any slide that is mostly empty.
 Text is measured with the bundled Inter font metrics (assets/fonts), so every
 box, chevron, tile and table row is sized from the words it actually holds.
 
-Spec schema: GUIDANCE.md. Worked example: EXAMPLE.json.
+Spec schema: references/guidance.md. Worked example: references/example.json.
 """
 
 import json

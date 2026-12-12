@@ -5,7 +5,7 @@ Run: python3 tests/test_measure.py   (from the skill directory, or anywhere)
 
 Covers: the bundled Inter metrics load; measured wrapping matches what Google
 Slides showed for a real deck; the no-font fallback never under-estimates;
-EXAMPLE.json and tests/limits.json (every block at its GUIDANCE word ceiling
+references/example.json and tests/limits.json (every block at its guidance word ceiling
 in its narrowest layout) build with a clean fit report; over-full content is
 rejected with an actionable error; the wireframe preview renders; themes load,
 override per spec, and make the logo optional.
@@ -89,9 +89,9 @@ check(all(left + tw <= int(step_w) - notch for left, tw, _ in cells),
       "chevron text ends left of the point")
 
 # 5. Reference decks build with a clean fit report ---------------------------
-example = json.loads((SKILL / "EXAMPLE.json").read_text())
-out, count, notes = build(example, SKILL)
-check(count == 15 and not notes, f"EXAMPLE.json: {count} slides, fit notes: {notes}")
+example = json.loads((SKILL / "references" / "example.json").read_text())
+out, count, notes = build(example, SKILL / "references")
+check(count == 15 and not notes, f"references/example.json: {count} slides, fit notes: {notes}")
 
 limits = json.loads((HERE / "limits.json").read_text())
 out, count, notes = build(limits, HERE)
