@@ -468,7 +468,7 @@ def _r_columns(s, b, x, y, w):
         _rect(s, cx, cy, col_w, Inches(0.045), ACCENT)
         cy += Inches(0.045) + Inches(0.2)
         if it.get("icon"):
-            s.shapes.add_picture(_icon_png(it["icon"], it.get("icon_color", "blue")),
+            s.shapes.add_picture(_icon_png(it["icon"], it.get("icon_color", "ink")),
                                  cx, cy, height=Inches(0.52))
             cy += Inches(0.52) + Inches(0.12)
         th, bh = _column_parts(it, col_w)
@@ -504,7 +504,7 @@ def _r_icons(s, b, x, y, w):
     cx = x
     for it in items:
         cy = y
-        s.shapes.add_picture(_icon_png(it["icon"], it.get("icon_color", "blue"), px=256),
+        s.shapes.add_picture(_icon_png(it["icon"], it.get("icon_color", "ink"), px=256),
                              cx, cy, height=Inches(0.7))
         cy += Inches(0.7) + Inches(0.18)
         lh, bh = _icon_parts(it, cell_w)

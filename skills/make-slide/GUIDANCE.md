@@ -1,6 +1,6 @@
-# Slide-deck authoring guidance — FPG Brand 2026
+# Slide-deck authoring guidance
 
-Rules for turning a brief or source document into a deck spec that `scripts/build_deck.py` renders. The renderer owns all layout geometry, brand colour and typography; your job is content selection, slide composition, and writing. **A slide that needs more than the schema allows is a slide carrying too much — split it.**
+Rules for turning a brief or source document into a deck spec that `scripts/build_deck.py` renders. The renderer owns all layout geometry and typography, and takes colours and the optional logo from the theme file; your job is content selection, slide composition, and writing. **A slide that needs more than the schema allows is a slide carrying too much — split it.**
 
 ## Global rules
 
@@ -12,57 +12,55 @@ Rules for turning a brief or source document into a deck spec that `scripts/buil
 5. **Fixed structure.** Title → agenda (auto-generated from the `agenda` list) → content slides → optional appendix (auto-prefixed with an Appendix divider). The renderer requires an agenda for decks with 3+ content slides.
 6. **Evidence only for numbers.** KPI values, chart data and deltas come from the user's material. Never invent figures; if a number is missing, ask or drop the slide.
 7. **Sections.** For decks with 3+ agenda items, open each agenda topic with a `section` divider whose `number` matches the agenda position (`"01"`, `"02"` …) and whose title echoes the agenda wording.
-8. **Language.** Singapore English, DD MMM YYYY, SGD. Neutral business register: no first person, colloquialisms or anecdotes; rewrite conversational source, never quote it. One idea per sentence, ≤ 15 words, active voice, no hedges or lead-ins. Then apply the *Tone of voice* filter below.
+8. **Language.** British/Singapore English, DD MMM YYYY, currency as given in the source material. Neutral business register: no first person, colloquialisms or anecdotes; rewrite conversational source, never quote it. One idea per sentence, ≤ 15 words, active voice, no hedges or lead-ins. Then apply the *Tone of voice* filter below.
 9. **Parallel, non-overlapping siblings.** Sibling items — columns, points, agenda entries, tiles, steps, milestones, icon items — share one grammatical form: all noun phrases, all verb phrases, or all full sentences, never a mix. Siblings must also be mutually exclusive: if two items say overlapping things, merge them or sharpen the split.
-10. **Editable after Google Slides import.** All content — text, tables, KPI tiles, charts, process/timeline shapes — lands in Google Slides as editable native elements. Icons, images and generated infographics import as fixed images.
+10. **Editable everywhere.** All content (text, tables, KPI tiles, charts, process/timeline shapes) opens in PowerPoint, Google Slides and Keynote as editable native elements. Icons, images and generated infographics import as fixed images.
 
-## Brand rules the spec must respect
+## Theme rules the spec must respect
 
-Colours, fonts and logo treatment are fixed in the renderer; nothing in a spec can change them. The points below are the ones that constrain what you write or draw.
+Colours, fonts and the logo come from the theme file (`assets/theme.json` by default, or the spec's `theme` path); nothing else in a spec can change them. The points below are the ones that constrain what you write or draw.
 
-**Colour roles.** Dark Blue `#002F6C` is the lead colour for headings, body and primary data. Red `#DA291C` is emphasis only — the renderer applies it to rules, kickers, deltas and highlighted steps/milestones/data. Never ask red to do body-text work. Dark Grey `#666666` is for muted text (labels, captions, sources).
+**Colour roles.** The theme names each colour by role. `ink` is the lead colour for headings, body and primary data. `accent` is emphasis only: the renderer applies it to rules, kickers, deltas and highlighted steps/milestones/data. Never ask the accent to do body-text work. `muted` is for labels, captions and sources. `secondary` and `tertiary` shade process steps and extra chart series; `tile` is the ground for KPI tiles and callouts.
 
-**Palette for generated SVGs** (only these hex values):
+**Palette for generated SVGs.** Use only the theme's hex values: its seven `colors` (ink for the lead, secondary/tertiary for supporting elements, accent for the single emphasised element, muted for lines and labels, tile and white for grounds), plus its `svg_extra` hues only when a third hue is unavoidable, sparingly. With the default theme:
 
-| Colour | HEX | Use in an SVG |
-|---|---|---|
-| Dark Blue | `#002F6C` | Lead colour |
-| Light Blue | `#0076A8` | Secondary elements |
-| FairPrice Blue | `#005596` | Secondary elements |
-| Red | `#DA291C` | The single emphasised element |
-| Dark Grey | `#666666` | Muted lines and labels |
-| Tile tint | `#F2F5F8` | Grounds |
-| White | `#FFFFFF` | Grounds |
-| Dark Red `#8A2B2B`, Pear Green `#A8AD00`, Kale Green `#658D1B`, Apricot Orange `#FF9E1B`, Pumpkin Orange `#D57800` | — | Only when a third hue is unavoidable, sparingly |
+| Role | HEX |
+|---|---|
+| ink | `#0B2545` |
+| secondary | `#1F5F8B` |
+| tertiary | `#2E78A8` |
+| accent | `#C8442A` |
+| muted | `#5C6B7A` |
+| tile | `#F1F5F9` |
+| white | `#FFFFFF` |
+| svg_extra | `#2A9D8F`, `#E9A23B`, `#6A994E` |
 
-**Typography.** The renderer sets Inter on every run. Do not ask for another face or a smaller size. Mandarin or Tamil content needs separate brand fonts (Noto Sans SC / Noto Sans Tamil) that the renderer does not set — flag any such content to the user.
+**Typography.** The renderer sets Inter on every run. Do not ask for another face or a smaller size. Text in a non-Latin script (for example Chinese or Tamil) needs fonts the renderer does not set; flag any such content to the user.
 
-**Logo.** The renderer places the FairPrice Group logo (with brand line) bottom-left on every slide from `assets/logo.png` / `logo-white.png`. Never draw, retype or describe the logo or the brand line "Every Day, Made A Little Better" in any spec field or SVG. Avoid "every day"/"everyday" as filler wording.
-
-**Business-unit logos.** If a slide shows more than one business-unit logo (FairPrice, Finest, Xtra, Unity, Kopitiam, Foodfare, Link…), the FairPrice Group logo must appear top-centre with the BU logos below it. Supply the lockup as a single `image` block on the one slide that needs it. FairPrice-only material does not need the Group logo.
+**Logo.** Never draw, retype or describe a logo in any spec field or SVG; the renderer places the theme logo bottom-left if one is set. To add a logo, set it in a theme file (see `assets/README.md`).
 
 ## Tone of voice
 
-Brand voice is **Genuine, Positive, Empowering**. Inside the neutral business register, use it as a rejection filter, not a style to imitate.
+Inside the neutral business register, use this as a rejection filter, not a style to imitate.
 
-| Trait | Reject copy that is… | Example fix |
+| Reject copy that is… | Example | Fix |
 |---|---|---|
-| Genuine | Blunt ("Costs are too high") or over-the-top ("Unprecedented savings") | "Cost per order fell 12% after consolidation." |
-| Positive | Pessimistic framing ("Yet another quarter of incidents") or hyped ("Game-changing platform!!!") | "Incident volume fell for the third quarter." |
-| Empowering | Dull ("This is the new process") or condescending ("Teams keep getting this wrong") | "Squads own KPI review from Nov 2026." |
+| Blunt or over-the-top | "Costs are too high", "Unprecedented savings" | "Cost per order fell 12% after consolidation." |
+| Pessimistic or hyped | "Yet another quarter of incidents", "Game-changing platform!!!" | "Incident volume fell for the third quarter." |
+| Dull or condescending | "This is the new process", "Teams keep getting this wrong" | "Squads own KPI review from Nov 2026." |
 
 Practical tests: state facts with their consequence, never their blame; prefer verbs that give the audience something to do; no exclamation marks; no superlatives without a number behind them.
 
 ## Spec schema
 
-Top level: `title` (required), `subtitle`, `date`, `agenda` (list), `slides` (list, required), `appendix` (list), `output` (filename).
+Top level: `title` (required), `subtitle`, `date`, `agenda` (list), `slides` (list, required), `appendix` (list), `output` (filename), `theme` (path to a theme file, relative to the spec; default `assets/theme.json`).
 
 ### Slide types
 
 | Type | Use when | Required fields | Optional |
 |---|---|---|---|
 | `section` | Opening an agenda topic | `title` | `number`, `subtitle` |
-| `content` | Any content slide — composed from blocks | `title` (the assertion), `blocks` | `kicker` (red eyebrow label, e.g. the section name) |
+| `content` | Any content slide — composed from blocks | `title` (the assertion), `blocks` | `kicker` (accent eyebrow label, e.g. the section name) |
 | `quote` | A statement that should land alone | `text` | `attribution` |
 
 ### Blocks
@@ -77,13 +75,13 @@ A `content` slide is `title` + `blocks`. Each block has a `block` kind, a `place
 | `kpis` | 2–4 headline numbers | `tiles` [{`value`,`label`}] | tile `delta`, block `source` |
 | `chart` | A trend or distribution | `chart` {`kind`: column/bar/line/pie, `categories`, `series` [{`name`,`values`}]} | chart `highlight` (category name or index); block `height` (2.5–4.6 in) when composing with other rows |
 | `table` | Side-by-side comparison | `columns`, `rows` | `takeaway` |
-| `process` | Steps in a flow (2–4) | `steps` [{`title`}] | step `body`, `caption`, `highlight_last` (default true → last step red) |
-| `timeline` | Dated milestones (2–6) | `milestones` [{`when`,`text`}] | milestone `highlight` (red pin) |
+| `process` | Steps in a flow (2–4) | `steps` [{`title`}] | step `body`, `caption`, `highlight_last` (default true → last step in accent) |
+| `timeline` | Dated milestones (2–6) | `milestones` [{`when`,`text`}] | milestone `highlight` (accent pin) |
 | `callout` | The "so what" — a boxed takeaway | `body` | `title` |
 | `text` | A short plain paragraph | `body` | — |
 | `image` | Photo, generated SVG, infographic | `path` (.png/.jpg/.svg, relative to the spec file) | `height` (inches, default 3.0), `caption`, `credit` |
 
-`icon_color` values: `blue` (default), `light-blue`, `red`, `grey`, `white`.
+`icon_color` values: `ink` (default), `secondary`, `tertiary`, `accent`, `muted`, `white`. The older names `blue`, `navy`, `light-blue`, `red` and `grey` still work and map to ink, ink, tertiary, accent and muted.
 
 Placement grammar:
 
@@ -98,19 +96,19 @@ Placement grammar:
 
 Three sources, in order of preference:
 
-1. **Bundled icons** (`icons` block, or `icon` on a column). ~60 line icons ship in `assets/icons/`, tinted to brand colours by the renderer. List the names: `python3 <skill dir>/scripts/build_deck.py --icons`. Pick the icon whose literal meaning matches the concept (`shield-check` for protection/compliance, `gauge` for performance, `users` for teams); avoid stretched metaphors.
-2. **Generated SVG** (`image` block with an `.svg` path). Draw a flat SVG using only the palette table above: simple geometry, no gradients or drop shadows, no text baked into the SVG below ~16 px equivalent. Never draw the FairPrice Group logo, the grain motif or the brand line. Save it next to the spec JSON; the renderer rasterises it automatically. Prefer native blocks (`process`, `timeline`, `chart`) over a drawn diagram when one fits — native stays editable in Google Slides.
-3. **Public web images** (`image` block with a downloaded `.png`/`.jpg`). Only from permissive-licence sources — Wikimedia Commons, Openverse, or an official FPG asset the user supplies. **Every third-party image needs a `credit`** (author / source / licence, e.g. `"Photo: J. Tan, Wikimedia Commons, CC BY 4.0"`). No verifiable licence → don't use the image. Never hotlink; download the file next to the spec. Photographs must show authentic, unstaged moments; non-posed people and real emotion; a cast that reflects Singapore's diversity; the brand as a supporting character (a store shelf, staff at work, a house brand in use) rather than a product shot; and a human connection in frame. Reject stock imagery that fails these tests even when the licence is fine.
+1. **Bundled icons** (`icons` block, or `icon` on a column). ~60 line icons ship in `assets/icons/`, tinted to theme colours by the renderer. List the names: `python3 <skill dir>/scripts/build_deck.py --icons`. Pick the icon whose literal meaning matches the concept (`shield-check` for protection/compliance, `gauge` for performance, `users` for teams); avoid stretched metaphors.
+2. **Generated SVG** (`image` block with an `.svg` path). Draw a flat SVG using only the theme palette above: simple geometry, no gradients or drop shadows, no text baked into the SVG below ~16 px equivalent. Never draw a logo. Save it next to the spec JSON; the renderer rasterises it automatically. Prefer native blocks (`process`, `timeline`, `chart`) over a drawn diagram when one fits — native stays editable.
+3. **Public web images** (`image` block with a downloaded `.png`/`.jpg`). Only from permissive-licence sources — Wikimedia Commons, Openverse, or a file the user supplies. **Every third-party image needs a `credit`** (author / source / licence, e.g. `"Photo: J. Tan, Wikimedia Commons, CC BY 4.0"`). No verifiable licence → don't use the image. Never hotlink; download the file next to the spec. Photographs must show authentic, unstaged moments; non-posed people and real emotion; a cast that reflects the audience's diversity; and a human connection in frame. Reject stock imagery that fails these tests even when the licence is fine.
 
-Icon-specific rules: one icon per concept; don't mix icon-bearing and icon-less items within one `columns` or `icons` block; keep `red` tint for the single item the title's claim rests on, if any.
+Icon-specific rules: one icon per concept; don't mix icon-bearing and icon-less items within one `columns` or `icons` block; keep the `accent` tint for the single item the title's claim rests on, if any.
 
 ## Writing rules per block
 
-- **Slide `title`**: a full-sentence assertion, ≤ 15 words. `kicker` ≤ 3 words (renders uppercase red) — use it for the section or topic name when orientation helps.
+- **Slide `title`**: a full-sentence assertion, ≤ 15 words. `kicker` ≤ 3 words (renders uppercase in the accent colour) — use it for the section or topic name when orientation helps.
 - **`columns`**: titles ≤ 4 words; bodies 1–2 sentences, ≤ 30 words.
 - **`icons`**: labels ≤ 4 words; bodies ≤ 15 words. The icon carries the concept; the body only sharpens it.
 - **`kpis`**: `value` is the number alone (`"99.9%"`, `"-38%"`, `"2.1d"`); `delta` carries direction + comparison (`"▲ 0.4 pt YoY"`); `label` ≤ 3 words (renders uppercase). Put the unit or currency in the label, not the value — in a 4-tile row a value beyond about 6 characters reaches the tile edge at 30 pt. Always cite `source` when the user's material names one.
-- **`chart`**: prefer `column` for time buckets, `line` for continuous trends, `bar` for ranked categories, `pie` only for shares of a whole with ≤ 4 slices. One series unless comparison is the message. Pair every chart with a `callout` (placed right) or follow-on `text` carrying the "so what". Sort `bar` categories by value, largest first, unless naturally ordered (time, sequence); consistent decimal places and one unit per chart; state the unit in the series name or title, not on every value. The renderer keeps column/bar baselines at zero and direct-labels single-series charts (no legend). When the title's claim rests on one category ("Q3 drove the spike"), set `highlight` to that category — the renderer colours it red and mutes the rest; a highlight the title doesn't talk about is decoration.
+- **`chart`**: prefer `column` for time buckets, `line` for continuous trends, `bar` for ranked categories, `pie` only for shares of a whole with ≤ 4 slices. One series unless comparison is the message. Pair every chart with a `callout` (placed right) or follow-on `text` carrying the "so what". Sort `bar` categories by value, largest first, unless naturally ordered (time, sequence); consistent decimal places and one unit per chart; state the unit in the series name or title, not on every value. The renderer keeps column/bar baselines at zero and direct-labels single-series charts (no legend). When the title's claim rests on one category ("Q3 drove the spike"), set `highlight` to that category — the renderer colours it with the accent and mutes the rest; a highlight the title doesn't talk about is decoration.
 - **`process`**: step titles are verbs ("Design", "Verify"). Bodies ≤ 12 words.
 - **`timeline`**: `when` short (`"Sep 2026"`, `"Q1 FY27"`); `text` ≤ 10 words; `highlight` the milestone that matters most (usually the last or the decision point).
 - **`table`**: first column is the dimension being compared and renders bold. Rows beyond 6 belong in the appendix or a second table slide.
@@ -130,9 +128,9 @@ Icon-specific rules: one icon per concept; don't mix icon-bearing and icon-less 
 8. Every visual earns its place — icons match their concepts literally, images show something text couldn't, nothing is decoration? No mixed icon/icon-less siblings?
 9. Every third-party image carries a `credit` with source and licence?
 10. Sibling items grammatically parallel and non-overlapping on every slide?
-11. Red used only where the renderer puts it — nothing in the spec asks red to do body-text work?
-12. Dates DD MMM YYYY; Singapore English; neutral register; every sentence one idea, ≤ 15 words, no hedges or lead-ins?
+11. Accent used only where the renderer puts it — nothing in the spec asks the accent to do body-text work?
+12. Dates DD MMM YYYY; British/Singapore English; currency as in the source; neutral register; every sentence one idea, ≤ 15 words, no hedges or lead-ins?
 13. Tone filter passed on every sentence — nothing blunt, hyped, pessimistic, dull or condescending; no exclamation marks; no unquantified superlatives?
-14. No field retypes the brand line or draws the logo; any BU logos appear under the Group logo, top-centre; photographs meet the art-direction tests?
-15. Any Mandarin or Tamil text flagged to the user?
+14. No field or SVG draws or retypes a logo; photographs meet the art-direction tests?
+15. Any non-Latin-script text flagged to the user?
 16. Preview sheets from `scripts/preview_deck.py` reviewed once: no text touching a shape edge, no overlapping elements, no slide that reads as empty?
