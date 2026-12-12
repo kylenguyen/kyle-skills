@@ -7,8 +7,8 @@ Covers: the bundled Inter metrics load; measured wrapping matches what Google
 Slides showed for a real deck; references/example.json and tests/limits.json
 (every block at its guidance word ceiling in its narrowest layout) build with a
 clean fit report; over-full content is rejected with an actionable error; the
-wireframe preview renders, and the exact one when LibreOffice is installed; themes load, override per spec,
-and make the logo optional.
+wireframe preview renders, and the exact one when LibreOffice is installed;
+themes load, override per spec and make the logo optional.
 """
 
 import json
@@ -58,8 +58,8 @@ check(bd._font(False) is not None and bd._font(True) is not None,
       "bundled Inter Regular and Bold load through Pillow")
 check(1.15 < bd.LINE_H < 1.30, f"Inter line height read from the TTF ({bd.LINE_H:.2f} em)")
 
-# 2. Measured wrap matches a real render. The user's Google Slides screenshot
-#    of the old renderer showed this body at 11 pt in a 2.07 in box as
+# 2. Measured wrap matches a real render: a Google Slides screenshot showed
+#    this body at 11 pt in a 2.07 in box as
 #    "One fault at a time, under" / "load, normally at TPL".
 body = "One fault at a time, under load, normally at TPL"
 lines = bd._wrap(body, 11, Inches(2.07))

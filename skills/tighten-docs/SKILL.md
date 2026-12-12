@@ -17,7 +17,7 @@ Out of scope: writing new docs, translating, refactoring code, rewriting git his
 |---|---|---|
 | Scope | Path named in the prompt, else the current directory | See Scope |
 | Categories | `agent`, `doc`, `template`; plus `comments` when the scope is a code directory | "only the READMEs", "also the comments", "include the OpenAPI descriptions", "also the help text" |
-| Style | `plain` | "terse", "caveman": `terse` for the `agent` category only; other files stay `plain` |
+| Style | `plain` | "terse", "caveman", "compress hard": `terse` for the `agent` category only; other files stay `plain` |
 | Mode | `apply`: edit in place | "report only", "dry run", "just suggest": `report-only` |
 
 Categories, and what each may change, are in `references/file-types.md`.
@@ -35,7 +35,7 @@ Treat the scope as a code directory, and include `comments`, when the inventory 
 
 ## Run directory and scripts
 
-Each run writes to `<repo root>/.tighten-docs/<YYYY-MM-DD>-<scope-slug>/` (`{RUN_DIR}`), which the snapshot step adds to `.git/info/exclude`:
+Each run writes to `<repo root>/.tighten-docs/<YYYY-MM-DD>-<scope-slug>/` (`{RUN_DIR}`), which Stage 2 adds to `.git/info/exclude`:
 
 | Path | Written in |
 |---|---|

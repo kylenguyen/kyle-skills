@@ -47,17 +47,17 @@ docs/<plan-name>/
 
 Agree with the user what the plan is for before writing anything: a wrong objective or scope wastes every later stage.
 
-1. Read every input. A quick look at the repo (README, top-level layout) is fine so your questions are informed; leave deep exploration to Stage 2. In update mode, also read the existing folder and find which tasks are done (Stage 7, step 1).
+1. Read every input. You may skim the repo (README, top-level layout) to inform your questions; leave deep exploration to Stage 2. In update mode, also read the existing folder and find which tasks are done (Stage 7, step 1).
 2. Write back to the user in chat, in a few lines:
    - Objective: the problem and who has it.
    - Value: the lines of the Value section (`templates/plan.md`) that apply.
    - Success: outcomes a user or caller could observe.
    - Proposed scope: what is in and what is out.
    - Decisions that would reshape the plan, each with your recommended answer.
-3. Ask with AskUserQuestion (at most 4 questions a round, at most 2 rounds), only about what would change the design, the task breakdown or the scope: usually the real objective and value, where scope ends, data model and storage, compatibility and rollout, performance targets, where the code lives. Settle smaller points with a sensible default and write it into `plan.md` under Constraints and assumptions, so the user can correct it on review.
+3. Ask with AskUserQuestion (at most 4 questions a round, at most 2 rounds), only about what would change the design, the task breakdown or the scope. Usually that means the real objective and value, where scope ends, data model and storage, compatibility and rollout, performance targets, and where the code lives. Settle smaller points with a sensible default and write it into `plan.md` under Constraints and assumptions, so the user can correct it on review.
 4. Write nothing under `docs/<plan-name>/` until the user confirms the objective and the value.
 
-If the user has already given a clear objective, or says "just write it", restate the objective and value in one block and carry on without asking. In update mode, ask only if the change moves the Goal, the Scope or the Value.
+If the user has given a clear objective, or says "just write it", restate the objective and value in one block and carry on without asking. In update mode, ask only if the change moves the Goal, the Scope or the Value.
 
 ## Stage 2: Explore the codebase
 
@@ -67,7 +67,7 @@ Every task must carry real paths, line pointers and interfaces, because a worker
 2. Run the test, typecheck and lint commands once on the base branch and note the result. Verify commands in the plan must be ones you have seen work, and any test that already fails goes under Gotchas so a worker doesn't try to fix it.
 3. Find the code the feature touches: entry points, the modules to change, one good example of each pattern the tasks will copy (file:line), and existing tests to model new ones on. For a broad sweep across a large repo, use an Explore sub-agent and ask for file:line pointers, not file dumps.
 4. For any external library or API the tasks call, check the version the repo pins and read its docs or source. Put the exact calls the worker will need into `references/<lib>.md` if they are not obvious from code already in the repo.
-5. If exploring turns up a design fork with significant impact (an existing pattern that conflicts with the request, a costly migration, two workable architectures), ask the user about it before Stage 3 rather than settling it with a default.
+5. If exploring turns up a design fork with significant impact (an existing pattern that conflicts with the request, a costly migration, two workable architectures), ask the user before Stage 3 rather than settling it with a default.
 
 ## Stage 3: Design
 
@@ -76,7 +76,7 @@ Make every decision now. A task that says "choose a suitable approach" will get 
 1. Decide the architecture: modules, data flow, where state lives, error handling, configuration, migrations, feature flags, backwards compatibility.
 2. Write each contract more than one task depends on as code (types, function signatures, schemas, endpoints with request and response shapes, events). Put them in `interfaces.md` if shared, inline in the task if only one task needs them.
 3. Write `design.md` if the design has more than one moving part. Describe the current intended design only, in present tense.
-4. Justify every new moving part, because each one costs whoever runs and changes the code later. Each module, dependency, abstraction layer, config option, feature flag, migration or service gets a row under Added complexity in the Value section. The row names who benefits, what changes for them that you could observe, and what breaks or goes missing without it. A row that can say all three is justified even if it fits no Value category; one that can't is cut or moved to Out of scope, even if it fits one. Two kinds of value need more:
+4. Justify every new moving part, because each one costs whoever runs and changes the code later. Each module, dependency, abstraction layer, config option, feature flag, migration or service gets a row under Added complexity in the Value section. The row names who benefits, the observable change for them, and what breaks or goes missing without it. A row that can say all three is justified even if it fits no Value category; one that can't is cut or moved to Out of scope, even if it fits one. Two kinds of value need more:
    - Learning (experiments, metrics, prototypes) counts only when the row names the question and who decides on the answer.
    - Enabling (an interface or refactor for later work) counts only when the row names the committed work it unblocks: a task in this plan or a planned item. "Might need it later" is not value.
 
@@ -113,14 +113,14 @@ Read `references/plan-format.md` for the field rules and `references/writing-for
    bash <this skill's directory>/scripts/check-plan.sh docs/<plan-name>/plan.md --table
    ```
 
-   It checks required fields, unique ids, unknown or cyclic dependencies, the overview table, executor and spec values, file counts (over 5, or 8 for an outcome task) and listed files that don't exist yet and aren't marked `(new)`, and prints the parallel waves. It also checks every backticked code pointer in `plan.md` and its sibling docs: `path:12` and `path:12-30` must name an existing file and lines in range, `:40` uses the last path on the same line, and `path::name` must find `name` in the file (a warning, since a task may add it). Don't re-read files to spot-check pointers; fix what it flags. It can't tell whether an in-range pointer is the right one.
+   It checks required fields, unique ids, unknown or cyclic dependencies, the overview table, executor and spec values, file counts (over 5, or 8 for an outcome task), and listed files that don't exist and aren't marked `(new)`; it prints the parallel waves. It also checks every backticked code pointer in `plan.md` and its sibling docs: `path:12` and `path:12-30` must name an existing file and lines in range, `:40` uses the last path on the same line, and `path::name` must find `name` in the file (a warning, since a task may add it). Don't re-read files to spot-check pointers; fix what it flags. It can't tell whether an in-range pointer is the right one.
 3. Cold-read review. Skip it for plans of 2 tasks or fewer. Otherwise run the worker model itself as the reader, read-only through opencode, one session per batch of up to 5 `worker` tasks, all batches in parallel (allow about 10 minutes):
 
    ```bash
    python3 <this skill's directory>/scripts/cold-read.py docs/<plan-name>/plan.md [--tasks T2,T5]
    ```
 
-   It fills `prompts/cold-reader.md`, prints each batch's report and a per-task verdict summary, and costs no Claude usage. Fix every blocking question in the plan, not in chat, then re-run the checker, then re-run `cold-read.py --tasks` on the tasks that had blocking questions to confirm the fixes. If the script exits 1 (opencode missing, auth or quota error, timeout), fix opencode and re-run the failed batches with `--tasks`: execute-plan needs a working opencode anyway.
+   It fills `prompts/cold-reader.md`, prints each batch's report and a per-task verdict summary, and costs no Claude usage. Fix every blocking question in the plan, not in chat. Then re-run the checker, then re-run `cold-read.py --tasks` on the tasks that had blocking questions to confirm the fixes. If the script exits 1 (opencode missing, auth or quota error, timeout), fix opencode and re-run the failed batches with `--tasks`: execute-plan needs a working opencode anyway.
 4. Re-read `plan.md` once yourself as the orchestrator: could you run it with execute-plan alone, tomorrow, with this conversation gone?
 
 ## Keeping Opus context small
@@ -141,7 +141,7 @@ Use this instead of a fresh write when the plan already exists.
    git log --all --grep="^Plan: <plan-name>$" --format="%h %s"
    ```
 
-2. Done tasks are frozen: leave their sections as they are, apart from fixing a path or line pointer that later tasks rely on. A change to work that has landed becomes a new task.
+2. Done tasks are frozen: leave their sections unchanged, except to fix a path or line pointer that later tasks rely on. A change to work that has landed becomes a new task.
 3. Edit pending tasks in place. Delete obsolete pending tasks outright rather than striking them through. Never renumber or reuse an id; new tasks take the next free number.
 4. Rewrite the supporting docs to describe the current design. Don't add "changed from", "previously" or "update:" notes.
 5. Re-run Stage 5 for new and changed tasks, re-check the E2E section, and run Stage 6 again, sending only new and changed tasks to the cold-read review.

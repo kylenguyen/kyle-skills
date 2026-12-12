@@ -1,6 +1,6 @@
 # Reviewing a task
 
-Review answers one question: does the diff do exactly what the task section says, with tests that would catch it being wrong? The digest settles the mechanical part; a fresh Opus session (`worker.py review`) reads every diff first, and you read it yourself when `auto` parks a task or a review prints an `opus:` line. This file is for that reading.
+Review answers one question: does the diff do exactly what the task section says, with tests that would catch it being wrong? The digest settles the mechanical part, and a fresh Opus session (`worker.py review`) reads every diff first. This file is for when you read it yourself: `auto` parked the task, or a review printed an `opus:` line.
 
 ## Status
 
@@ -28,14 +28,14 @@ Review answers one question: does the diff do exactly what the task section says
 
 | Flag | Usual cause | Action |
 |---|---|---|
-| `no_commit` | Worker didn't commit (timeout, or forgot) | If the work is right but uncommitted, a fix-up asking only for the commit; else a fix-up |
+| `no_commit` | Worker didn't commit (timeout, or forgot) | A fix-up; if the work is right but uncommitted, one that asks only for the commit |
 | `no_changes` | Worker did nothing, or worked somewhere else | Read `report.md`, then the transcript tail |
 | `uncommitted_changes` | Leftover edits or generated files | Untracked build output the repo doesn't ignore: ignore. Edits to tracked files: fix-up |
 | `outside_files` | Edits beyond the task's `files` | Revert them, or fix-up. A truly needed file means the plan's `files` was wrong: fix the plan |
 | `test_files_deleted`, `assertions_removed` | Worker deleted or weakened tests to get green | Always a defect unless the task said to |
 | `skip_or_only_markers` | `.skip`, `.only`, `xit`, `@pytest.mark.skip` and similar added | Defect unless the task asked for it |
 | `todo_or_stub` | TODO, FIXME, `NotImplementedError` added | Defect unless the plan quotes it |
-| `test_names_not_in_diff` | A test named in `test_cases` doesn't appear in the added lines | Check the diff: a renamed test is a defect (names are fixed by the plan); a missing one certainly is |
+| `test_names_not_in_diff` | A test named in `test_cases` doesn't appear in the added lines | Check the diff: a renamed or missing test is a defect, because the plan fixes test names |
 | `tests_pass_without_change` | The listed test commands pass with the task's non-test files put back as they were before the task: the tests don't exercise the change | A defect (the tests must assert the new behaviour), unless the task is a pure refactor or its tests are meant to pass before and after |
 | `commit_message` | First commit subject isn't `T<n>: <title>` or lacks the `Plan:` trailer | Harmless: the squash at integration rewrites it |
 

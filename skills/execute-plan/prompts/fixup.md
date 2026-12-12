@@ -1,6 +1,6 @@
 # Fix-up round {ROUND} for {TASK_ID}: {TITLE}
 
-Review of your work found the defects below. The brief you were given at the start of this session still applies in full: same files, same rules, same verify commands.
+Review of your work found the defects below. Your brief from the start of this session still applies in full: same files, same rules, same verify commands.
 
 ## Defects
 

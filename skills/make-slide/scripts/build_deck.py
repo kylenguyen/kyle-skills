@@ -377,8 +377,8 @@ def _resolve_image(path_str):
 
 # --------------------------------------------------------------- header ----
 def _content_header(s, spec, what="content"):
-    """Shared header for all content slides: optional red kicker, Dark Blue
-    assertion title, short red rule. Returns the y where content starts."""
+    """Shared header for all content slides: optional accent kicker, ink
+    assertion title, short accent rule. Returns the y where content starts."""
     _require(spec, ["title"], what)
     y = Inches(0.5)
     title_w = SLIDE_W - 2 * MARGIN
@@ -423,7 +423,7 @@ def _m_columns(b, w):
     h = Inches(0)
     for it in items:
         _require(it, ["title"], "column")
-        ih = Inches(0.045) + Inches(0.2)  # red rule + gap
+        ih = Inches(0.045) + Inches(0.2)  # accent rule + gap
         if it.get("icon"):
             ih += Inches(0.52) + Inches(0.12)
         th, bh = _column_parts(it, col_w)

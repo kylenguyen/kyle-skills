@@ -25,7 +25,7 @@ Each task runs in a fresh agent on a cheap, fast model (DeepSeek 4.1 Flash by de
 - In an outcome task, write the contract and the outcomes, not the steps. Fix every value the tests or other code see; leave fixtures and internals to the worker. Point at the design section that holds the rules instead of restating it as steps.
 - For non-obvious logic, give a short skeleton or pseudo-code and the reason in one sentence. Leave routine code to the worker; writing it for them makes the plan long and the task pointless.
 - Give literal values: `timeout 5000 ms`, `status 409`, `"Order not found"`.
-- Say what to do when stuck: the brief tells the worker to stop and report BLOCKED rather than improvise, so a task never needs "if X doesn't work, try Y" unless Y is a decision you have made.
+- Don't write fallbacks for when the worker is stuck: its brief already tells it to stop and report BLOCKED rather than improvise. Write "if X doesn't work, try Y" only when Y is a decision you have made.
 - Avoid pronouns that point across steps ("update it there"); repeat the name.
 - Keep Shared context to what every task needs; long shared material goes in a supporting doc that only the tasks that need it list in `read_first`.
 

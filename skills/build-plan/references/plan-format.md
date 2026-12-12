@@ -46,7 +46,7 @@ Everything every task needs, nothing only one task needs (that goes in the task)
 | `acceptance` | no | Observable outcomes that `test_cases` and `verify` don't already prove, checked by the reviewer against the diff ("the old endpoint still returns 200"). Leave it out when they would only repeat the tests |
 | `verify` | yes | Numbered exact commands, each with `expect:` and the output that proves success. Then any manual check, marked `Manual:` |
 | `gate` | no | Checks only the orchestrator runs, after the diff is accepted and before it lands: live runs against real services, calibration, benchmarks, listening or looking at output. Numbered like `verify` (command, `expect:`), then `Manual:` steps. Left out of the worker's brief, so the worker's `verify` must still prove the code offline |
-| `out_of_scope` | no | Tempting neighbours inside or next to the listed `files` that a worker might helpfully fix. `files` already blocks edits elsewhere |
+| `out_of_scope` | no | Tempting neighbours inside or next to the listed `files` that a worker might try to fix. `files` already blocks edits elsewhere |
 
 ## Rules
 

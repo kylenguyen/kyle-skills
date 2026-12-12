@@ -1,12 +1,12 @@
 # Slide-deck authoring guidance
 
-Rules for turning a brief or source document into a deck spec that `scripts/build_deck.py` renders. The renderer owns all layout geometry and typography, and takes colours and the optional logo from the theme file; your job is content selection, slide composition, and writing. **A slide that needs more than the schema allows is a slide carrying too much — split it.**
+Rules for turning a brief or source document into a deck spec that `scripts/build_deck.py` renders. The renderer owns layout and typography and takes colours and the optional logo from the theme file; you own content selection, slide composition and writing. **A slide that needs more than the schema allows is a slide carrying too much — split it.**
 
 ## Global rules
 
 1. **One clear message per slide.** Every content slide's `title` is a full-sentence assertion that *is* the message ("Reliability is trending the right way", not "Reliability update"). If you cannot write the sentence, the slide is not ready.
 2. **Never overwhelm.** Hard caps enforced by the renderer: 4 columns/points/tiles/steps/icon-items per block, 6 agenda items, 6 timeline milestones, 6 table rows × 4 columns, and a total-height check that rejects any slide too tall for the canvas. Each text run is also checked against its container; text that cannot fit is a spec error naming the slide and the trim. Do not work around caps by cramming text into a single field.
-3. **Visual over bullets.** A sequence → `process`. Dates → `timeline`. Numbers with meaning → `kpis` or `chart`. Comparison → `table`. Scannable concepts → `icons`. A real-world subject or a mechanism → `image` (photo or generated SVG). Reserve plain `columns`/`points` for genuinely non-visual content.
+3. **Visual over bullets.** A sequence → `process`. Dates → `timeline`. Numbers with meaning → `kpis` or `chart`. Comparison → `table`. Scannable concepts → `icons`. A real-world subject or a mechanism → `image` (photo or generated SVG). Reserve plain `columns`/`points` for non-visual content.
 4. **Font floor.** All key content renders at ≥ 11 pt. If text doesn't fit, cut words, not point size.
 5. **Fixed structure.** Title → agenda (auto-generated from the `agenda` list) → content slides → optional appendix (auto-prefixed with an Appendix divider). The renderer requires an agenda for decks with 3+ content slides.
 6. **Evidence only for numbers.** KPI values, chart data and deltas come from the user's material. Never invent figures; if a number is missing, ask or drop the slide.
@@ -17,7 +17,7 @@ Rules for turning a brief or source document into a deck spec that `scripts/buil
 
 ## Theme rules the spec must respect
 
-Colours, fonts and the logo come from the theme file (`assets/theme.json` by default, or the spec's `theme` path); nothing else in a spec can change them. The points below are the ones that constrain what you write or draw.
+Colours and the logo come from the theme file (`assets/theme.json` by default, or the spec's `theme` path), and the renderer fixes the font; nothing else in a spec can change them. These points constrain what you write or draw.
 
 **Colour roles.** The theme names each colour by role. `ink` is the lead colour for headings, body and primary data. `accent` is emphasis only: the renderer applies it to rules, kickers, deltas and highlighted steps/milestones/data. Never ask the accent to do body-text work. `muted` is for labels, captions and sources. `secondary` and `tertiary` shade process steps and extra chart series; `tile` is the ground for KPI tiles and callouts.
 
@@ -48,7 +48,7 @@ Inside the neutral business register, use this as a rejection filter, not a styl
 | Pessimistic or hyped | "Yet another quarter of incidents", "Game-changing platform!!!" | "Incident volume fell for the third quarter." |
 | Dull or condescending | "This is the new process", "Teams keep getting this wrong" | "Squads own KPI review from Nov 2026." |
 
-Practical tests: state facts with their consequence, never their blame; prefer verbs that give the audience something to do; no exclamation marks; no superlatives without a number behind them.
+Tests: state facts with their consequence, never their blame; prefer verbs that give the audience something to do; no exclamation marks; no superlatives without a number behind them.
 
 ## Spec schema
 
@@ -86,8 +86,8 @@ Placement grammar:
 
 - Default `"placement": "full"` — the block takes the whole content width, on its own row.
 - A `"left"` block must be immediately followed by a `"right"` block; they share one row. The left block may set `"width"` (fraction 0.35–0.65, default 0.5).
-- Classic pairings: `chart` left + `callout` right; `image` left + `points`/`columns` right; `kpis` full + `callout` full. A `kpis` row plus a `chart` row rarely fits one slide — give the trend its own chart slide.
-- 1–3 rows per slide is the sweet spot. If the renderer rejects the slide as too tall, split it — don't shrink content.
+- Common pairings: `chart` left + `callout` right; `image` left + `points`/`columns` right; `kpis` full + `callout` full. A `kpis` row plus a `chart` row rarely fits one slide — give the trend its own chart slide.
+- Aim for 1–3 rows per slide. If the renderer rejects the slide as too tall, split it — don't shrink content.
 
 ## Visual elements
 

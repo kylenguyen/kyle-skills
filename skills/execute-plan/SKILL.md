@@ -10,10 +10,10 @@ Run a build-plan plan to the end: every task implemented, tested, reviewed and c
 | Role | Who | Sees |
 |---|---|---|
 | Orchestrator | You (Claude Code) | The plan, `auto`'s summary, and the diffs of parked tasks only |
-| Worker | `opencode run` on DeepSeek Flash, one fresh session per task, in the task's own worktree | Its brief only: the worker brief rules, Shared context, its task section, its `read_first` docs. Plus whatever it reads in its worktree |
+| Worker | `opencode run` on DeepSeek Flash, one fresh session per task, in the task's own worktree | Its brief (the worker brief rules, Shared context, its task section, its `read_first` docs) and whatever it reads in its worktree |
 | Reviewer | `claude -p` on Opus, effort medium (your Claude login), read-only, one fresh session per review | The task section, Shared context, the digest, the worker's report and the whole task diff; it can read the worktree |
 
-The worker is fast and literal, and it reports success it hasn't checked, so nothing trusts its report: `worker.py` re-runs the task's verify commands, checks the diff, and proves the new tests fail without the task's code. The reviewer is Opus, not a second DeepSeek model, so it doesn't share the worker's blind spots, and it runs in its own session so diffs never enter yours.
+The worker is fast and literal and reports success it hasn't checked, so nothing trusts its report: `worker.py` re-runs the task's verify commands, checks the diff, and proves the new tests fail without the task's code. The reviewer is Opus, not a second DeepSeek model, so it doesn't share the worker's blind spots, and its own session keeps diffs out of yours.
 
 ## Autonomy
 
@@ -44,7 +44,7 @@ When unsure, take the stricter path (read the diff, run another fix-up) rather t
 
 ## Tools
 
-Call both by absolute path: `<this skill's directory>/scripts/...`. Below they're `plan.py` and `worker.py`. Pass the plan as the absolute path inside the integration worktree, so plan fixes committed on the feature branch are what runs.
+Call both by absolute path, `<this skill's directory>/scripts/...`; below they're `plan.py` and `worker.py`. Pass the plan's absolute path inside the integration worktree, so the plan fixes committed on the feature branch are what runs.
 
 | Command | Use |
 |---|---|
@@ -82,8 +82,8 @@ Results live in the repo's git common dir, `.git/execute-plan/<plan-name>/<run-i
 
 ## Stage 2: Set up
 
-1. Unless they exist (a resume): create the feature branch from the base branch and its integration worktree, `git worktree add -b feature/<plan-name> <worktree root>/feature-<plan-name> <base>`. If the plan folder isn't committed on the base branch, commit `docs/<plan-name>/` on the feature branch as `add <plan-name> plan`. Task worktrees go beside the integration worktree.
-2. In the integration worktree, run the Shared context install command, then `worker.py baseline`. If the install command fails, stop. Other baseline failures that Gotchas doesn't list don't block: `land` ignores failures that were there at baseline.
+1. Unless they exist (a resume), create the feature branch from the base branch and its integration worktree, `git worktree add -b feature/<plan-name> <worktree root>/feature-<plan-name> <base>`. If the plan folder isn't committed on the base branch, commit `docs/<plan-name>/` on the feature branch as `add <plan-name> plan`. Task worktrees go beside the integration worktree.
+2. In the integration worktree, run the Shared context install command, then `worker.py baseline`. If the install command fails, stop. Other baseline failures that Gotchas doesn't list don't block, because `land` ignores failures present at baseline.
 
 ## Stage 3: Run the loop
 
@@ -99,7 +99,7 @@ It exits 0 when every task is merged, else 3 with a summary: tasks landed, tasks
 
 ## Stage 4: Handle what it parks
 
-Work from the summary and `plan.py status`. Read `references/review.md` the first time you review a diff yourself. Don't open a diff, log or transcript the decision doesn't need: everything you read is re-read on every later call.
+Work from the summary and `plan.py status`. Read `references/review.md` the first time you review a diff yourself. Don't open a diff, log or transcript the decision doesn't need, because everything you read is re-read on every later call.
 
 | Parked because | Action |
 |---|---|
@@ -141,4 +141,4 @@ If this session gets long, start a fresh one with "resume the plan docs/<plan-na
 
 ## What this skill can and cannot conclude
 
-A passing digest shows the task's own verify commands exited as expected in its worktree after the worker stopped, and the guard flags found no edits outside its files, no removed assertions, skip markers or stubs, and every named test somewhere in the diff. A `red` red check shows the task's test commands fail without its code; that can be only because a new name doesn't exist yet, so it doesn't show each assertion is meaningful. That's the reviewer's job, and an Opus review is one careful reading, not a proof. The suite run after each rebase shows merged tasks still pass together. Nothing watches for a worker that edits another checkout beyond opencode's deny rules. The E2E checks show the feature works as the plan defined it; anything the plan didn't specify is untested, and manual checks stay unverified until someone runs them. Token counts come from opencode's own reports; cost reads $0 on subscription providers.
+A passing digest shows the task's own verify commands exited as expected in its worktree after the worker stopped, and the guard flags found no edits outside its files, no removed assertions, skip markers or stubs, and every named test somewhere in the diff. A `red` red check shows the task's test commands fail without its code, possibly only because a new name doesn't exist yet, so it doesn't show each assertion is meaningful. That's the reviewer's job, and an Opus review is one careful reading, not a proof. The suite run after each rebase shows merged tasks still pass together. Nothing watches for a worker that edits another checkout beyond opencode's deny rules. The E2E checks show the feature works as the plan defined it; anything the plan didn't specify is untested, and manual checks stay unverified until someone runs them. Token counts come from opencode's own reports; cost reads $0 on subscription providers.

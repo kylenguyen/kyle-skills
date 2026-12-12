@@ -1,6 +1,6 @@
 # Supporting docs
 
-Everything in `docs/<plan-name>/` is read by the orchestrator, and parts of it by workers through `read_first`. Each doc costs context for every reader, so add one only when it carries information the implementation or testing needs. Describe the current design in present tense; never record how it was reached.
+Everything in `docs/<plan-name>/` is read by the orchestrator, and parts of it by workers through `read_first`. Each doc costs every reader context, so add one only when the implementation or testing needs what it holds. Describe the current design in present tense; never record how it was reached.
 
 ## Always
 

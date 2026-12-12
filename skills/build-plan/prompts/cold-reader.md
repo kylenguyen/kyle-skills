@@ -6,7 +6,7 @@ You are checking an implementation plan before cheap coding agents execute it. E
 
 1. `{PLAN_PATH}`: the Shared context section, and only these task sections: {TASK_IDS}.
 2. For each of those tasks, the files listed under `read_first`, and only the sections named after `#`.
-3. You may open repository files at the file:line pointers a task gives, to confirm they exist and say what the task claims.
+3. You may open repository files at a task's file:line pointers, to confirm they exist and say what the task claims.
 
 You are read-only: don't edit, create or delete any file.
 

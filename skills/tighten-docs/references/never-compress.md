@@ -1,6 +1,6 @@
 # Never compress
 
-These keep their meaning and full wording. You may remove filler around them, but not shorten them in a way that changes what they say. This is the caveman skill's "auto-clarity" rule applied to docs: a misread here costs more than the words saved.
+These keep their meaning and full wording. You may remove filler around them, but not shorten them in a way that changes what they say. A misread here costs more than the words saved.
 
 1. Safety and security warnings, data handling rules and policy text.
 2. Confirmation steps before destructive or irreversible actions: delete, force push, drop, overwrite, publish, send.
