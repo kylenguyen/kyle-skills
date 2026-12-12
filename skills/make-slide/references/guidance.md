@@ -5,8 +5,7 @@ Rules for turning a brief or source document into a deck spec that `scripts/buil
 ## Global rules
 
 1. **One clear message per slide.** Every content slide's `title` is a full-sentence assertion that *is* the message ("Reliability is trending the right way", not "Reliability update"). If you cannot write the sentence, the slide is not ready.
-2. **Never overwhelm.** Hard caps enforced by the renderer: 4 columns/points/tiles/steps/icon-items per block, 6 agenda items, 6 timeline milestones, 6 table rows × 4 columns, 6 blocks per slide — and a total-height check that rejects any slide too tall for the canvas. Do not work around caps by cramming text into a single field.
-   The renderer also **measures every text run** with the Inter metrics and checks it against the container it renders in: process chevrons grow to hold their tallest step (to a cap) and keep text clear of the notch and point; table rows grow to their tallest cell; KPI values must sit on one line; deck, section and slide titles fit two lines; quotes four; agenda items two. Text that cannot fit is a spec error naming the slide and the trim. After a build the **fit report** lists containers one re-wrap away from overflowing and slides using under a quarter of the canvas — act on every line.
+2. **Never overwhelm.** Hard caps enforced by the renderer: 4 columns/points/tiles/steps/icon-items per block, 6 agenda items, 6 timeline milestones, 6 table rows × 4 columns, and a total-height check that rejects any slide too tall for the canvas. Each text run is also checked against its container; text that cannot fit is a spec error naming the slide and the trim. Do not work around caps by cramming text into a single field.
 3. **Visual over bullets.** A sequence → `process`. Dates → `timeline`. Numbers with meaning → `kpis` or `chart`. Comparison → `table`. Scannable concepts → `icons`. A real-world subject or a mechanism → `image` (photo or generated SVG). Reserve plain `columns`/`points` for genuinely non-visual content.
 4. **Font floor.** All key content renders at ≥ 11 pt. If text doesn't fit, cut words, not point size.
 5. **Fixed structure.** Title → agenda (auto-generated from the `agenda` list) → content slides → optional appendix (auto-prefixed with an Appendix divider). The renderer requires an agenda for decks with 3+ content slides.
@@ -81,7 +80,7 @@ A `content` slide is `title` + `blocks`. Each block has a `block` kind, a `place
 | `text` | A short plain paragraph | `body` | — |
 | `image` | Photo, generated SVG, infographic | `path` (.png/.jpg/.svg, relative to the spec file) | `height` (inches, default 3.0), `caption`, `credit` |
 
-`icon_color` values: `ink` (default), `secondary`, `tertiary`, `accent`, `muted`, `white`. The older names `blue`, `navy`, `light-blue`, `red` and `grey` still work and map to ink, ink, tertiary, accent and muted.
+`icon_color` values: `ink` (default), `secondary`, `tertiary`, `accent`, `muted`, `white`.
 
 Placement grammar:
 
@@ -118,19 +117,13 @@ Icon-specific rules: one icon per concept; don't mix icon-bearing and icon-less 
 
 ## Consistency checklist (run before delivering)
 
-1. Read only the slide titles in sequence — do they tell the complete story on their own, in a logical order? If a title doesn't advance the argument, rewrite it or cut the slide.
-2. Every content slide's title a one-sentence assertion of its message?
-3. No slide exceeds the caps; nothing crammed to dodge them; the renderer accepted every slide's height; the fit report is clean, or each remaining line is justified in the reply?
-4. Agenda wording matches the section dividers, in order?
-5. Every number traceable to the user's material?
-6. Every chart paired with a callout or takeaway; every KPI block a source (when available)?
-7. Chart hygiene: bar categories sorted by value (unless naturally ordered); decimals and units consistent within each chart; any `highlight` names the category the title's claim rests on?
-8. Every visual earns its place — icons match their concepts literally, images show something text couldn't, nothing is decoration? No mixed icon/icon-less siblings?
-9. Every third-party image carries a `credit` with source and licence?
-10. Sibling items grammatically parallel and non-overlapping on every slide?
-11. Accent used only where the renderer puts it — nothing in the spec asks the accent to do body-text work?
-12. Dates DD MMM YYYY; British/Singapore English; currency as in the source; neutral register; every sentence one idea, ≤ 15 words, no hedges or lead-ins?
-13. Tone filter passed on every sentence — nothing blunt, hyped, pessimistic, dull or condescending; no exclamation marks; no unquantified superlatives?
-14. No field or SVG draws or retypes a logo; photographs meet the art-direction tests?
-15. Any non-Latin-script text flagged to the user?
-16. Preview sheets from `scripts/preview_deck.py` reviewed once: no text touching a shape edge, no overlapping elements, no slide that reads as empty?
+The renderer already enforces caps, heights, text fit and the 11 pt floor. Check what it cannot:
+
+1. Read only the slide titles in sequence: do they tell the whole story in a logical order? Is each a one-sentence assertion?
+2. Agenda wording matches the section dividers, in order?
+3. Every number traceable to the user's material; every KPI block cites a source when one exists?
+4. Every chart paired with a callout or takeaway; bar categories sorted unless naturally ordered; units and decimals consistent; any `highlight` names the category the title rests on?
+5. Every visual earns its place: icons match their concepts literally, no mixed icon/icon-less siblings, every third-party image has a `credit`, photographs meet the art-direction tests, no logo drawn or retyped?
+6. Sibling items grammatically parallel and non-overlapping?
+7. Language and tone: British/Singapore English, DD MMM YYYY, currency as in the source, sentences ≤ 15 words with one idea each, nothing blunt, hyped, pessimistic, dull or condescending, no exclamation marks or unquantified superlatives?
+8. Any non-Latin-script text flagged to the user?

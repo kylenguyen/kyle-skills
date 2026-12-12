@@ -17,7 +17,7 @@ A collection of [Agent Skills](https://docs.claude.com/en/docs/claude-code/skill
 
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) installed and signed in.
 - For `execute-plan`: [opencode](https://opencode.ai) on the same host, signed in to a provider that serves DeepSeek Flash (`opencode models | grep deepseek`), plus git and Python 3.8+.
-- For `make-slide`: Python 3.8+ with `python-pptx`, `Pillow` and `resvg_py` (`pip install python-pptx Pillow resvg_py`). LibreOffice is optional; with it, previews are exact instead of wireframes.
+- For `make-slide`: Python 3.8+ with `python-pptx`, `Pillow` and `resvg_py` (`pip install python-pptx Pillow resvg_py`). LibreOffice and poppler (`pdftoppm`) are optional; with them, previews are exact instead of wireframes.
 
 ### 1. Clone the repo
 

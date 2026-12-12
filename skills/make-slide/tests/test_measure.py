@@ -4,11 +4,11 @@
 Run: python3 tests/test_measure.py   (from the skill directory, or anywhere)
 
 Covers: the bundled Inter metrics load; measured wrapping matches what Google
-Slides showed for a real deck; the no-font fallback never under-estimates;
-references/example.json and tests/limits.json (every block at its guidance word ceiling
-in its narrowest layout) build with a clean fit report; over-full content is
-rejected with an actionable error; the wireframe preview renders; themes load,
-override per spec, and make the logo optional.
+Slides showed for a real deck; references/example.json and tests/limits.json
+(every block at its guidance word ceiling in its narrowest layout) build with a
+clean fit report; over-full content is rejected with an actionable error; the
+wireframe preview renders, and the exact one when LibreOffice is installed; themes load, override per spec,
+and make the logo optional.
 """
 
 import json
@@ -66,19 +66,6 @@ lines = bd._wrap(body, 11, Inches(2.07))
 check(lines == ["One fault at a time, under", "load, normally at TPL"],
       f"wrap matches the observed Google Slides render: {lines}")
 
-# 3. Fallback estimate is never shorter than the measurement -----------------
-samples = [body, "High Availability assessment of every resource and its zones",
-           "CHECKOUT AVAILABILITY TARGET MET", "SGD 1.2m", "A" * 40]
-measured = [int(bd._text_h(s, 12, Inches(2.0))) for s in samples]
-saved = dict(bd._FONT_CACHE)
-bd._FONT_CACHE.update({False: None, True: None})
-bd._font_warned = True
-estimated = [int(bd._text_h(s, 12, Inches(2.0))) for s in samples]
-bd._FONT_CACHE.clear()
-bd._FONT_CACHE.update(saved)
-check(all(e >= m for e, m in zip(estimated, measured)),
-      "no-font fallback estimates at least the measured height")
-
 # 4. Process geometry keeps text out of the notch ----------------------------
 steps = {"steps": [{"title": "Assess", "body": body}] * 4}
 step_w, h, cells = bd._process_geometry(steps, bd.SLIDE_W - 2 * bd.MARGIN)
@@ -122,9 +109,15 @@ out, count, notes = build(minimal({"type": "content", "title": "Light.",
                                    "blocks": [{"block": "text", "body": "One line."}]}), HERE)
 check(any("fills" in n for n in notes), f"light slide gets a fit note: {notes}")
 
-# 8. Wireframe preview renders the limits deck --------------------------------
+# 8. Preview renders the deck -------------------------------------------------
 images = pv.render_wireframe(out, width_px=640)
-check(len(images) == count, "wireframe preview renders every slide")
+check(len(images) == count and pv.contact_sheets(images),
+      "wireframe preview renders every slide into contact sheets")
+images = pv.render_exact(out)
+if images is None:
+    print("skip exact preview: LibreOffice or pdftoppm not installed")
+else:
+    check(len(images) == count, "exact preview renders every slide")
 
 # 9. Themes ------------------------------------------------------------------
 from pptx import Presentation  # noqa: E402
@@ -176,10 +169,6 @@ try:
     check(False, "a theme with a non-hex colour is rejected")
 except bd.SpecError as e:
     check("colors.accent" in str(e), f"a theme with a non-hex colour is rejected: {e}")
-
-bd.apply_theme(default)
-check(bd._icon_png("check", "red") == bd._icon_png("check", "accent"),
-      "old icon colour names still map to theme roles")
 
 print()
 if FAILURES:

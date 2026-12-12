@@ -1,24 +1,16 @@
 #!/usr/bin/env python3
 """Visual check for a rendered deck: writes PNG contact sheets of the slides.
 
-Usage: python3 preview_deck.py <deck.pptx> [--out DIR] [--per-sheet 6] [--width 1600]
+Usage: python3 preview_deck.py <deck.pptx>
 
-Two backends, picked automatically:
-
-  exact      LibreOffice (`soffice` on PATH or in /Applications) converts the
-             deck to PDF, and `pdftoppm` (poppler) or PyMuPDF rasterises it.
-             What you see is what PowerPoint shows.
-  wireframe  Built in, no extra dependencies. Re-draws every shape from the
-             .pptx with Pillow and the bundled Inter metrics: fills, chevrons,
-             text wrapped at the real widths, pictures, table grids; charts
-             become labelled placeholders. Faithful for layout, spacing and
-             text fit, which is what this check is for.
-
-Each sheet is `<deck stem>-sheet-N.png`, slides numbered as in the deck.
-Force a backend with --backend exact|wireframe.
+With LibreOffice (`soffice`) and poppler's `pdftoppm` installed, the deck is
+converted to PDF and rasterised, so the sheets show what PowerPoint shows.
+Otherwise it falls back to a wireframe drawn with Pillow from the .pptx shapes
+and the bundled Inter metrics: faithful for layout, spacing and text fit, with
+charts as labelled placeholders. Each sheet is `<deck stem>-sheet-N.png`
+beside the deck, six slides per sheet, numbered as in the deck.
 """
 
-import argparse
 import io
 import shutil
 import subprocess
@@ -28,12 +20,12 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-HERE = Path(__file__).resolve().parent
-FONTS = HERE.parent / "assets" / "fonts"
+FONTS = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+FONT = FONTS / "Inter-Regular.ttf"
 EMU_PER_IN = 914400
+PER_SHEET, COLS, WIDTH, GAP, LABEL_H = 6, 2, 1600, 24, 28
 
 
-# --------------------------------------------------------------- exact ----
 def _soffice():
     for cand in (shutil.which("soffice"), shutil.which("libreoffice"),
                  "/Applications/LibreOffice.app/Contents/MacOS/soffice"):
@@ -43,34 +35,19 @@ def _soffice():
 
 
 def render_exact(pptx, dpi=96):
-    """Slides as PIL images via LibreOffice → PDF → raster. None if unavailable."""
+    """Slides as PIL images via LibreOffice → PDF → pdftoppm, or None when
+    either tool is missing."""
     office = _soffice()
-    if not office:
+    if not office or not shutil.which("pdftoppm"):
         return None
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([office, "--headless", "--convert-to", "pdf", "--outdir",
                         tmp, str(pptx)], check=True, capture_output=True, timeout=180)
         pdf = Path(tmp) / (pptx.stem + ".pdf")
-        if not pdf.exists():
-            return None
-        if shutil.which("pdftoppm"):
-            subprocess.run(["pdftoppm", "-r", str(dpi), "-png", str(pdf),
-                            str(Path(tmp) / "slide")], check=True, timeout=180)
-            return [Image.open(p).convert("RGB")
-                    for p in sorted(Path(tmp).glob("slide*.png"))]
-        try:
-            import fitz  # PyMuPDF
-        except ImportError:
-            print("exact backend: LibreOffice found but no rasteriser "
-                  "(install poppler's pdftoppm or `pip install pymupdf`); "
-                  "falling back to wireframe", file=sys.stderr)
-            return None
-        doc = fitz.open(str(pdf))
-        out = []
-        for page in doc:
-            pix = page.get_pixmap(dpi=dpi)
-            out.append(Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGB"))
-        return out
+        subprocess.run(["pdftoppm", "-r", str(dpi), "-png", str(pdf),
+                        str(Path(tmp) / "slide")], check=True, timeout=180)
+        return [Image.open(p).convert("RGB")
+                for p in sorted(Path(tmp).glob("slide*.png"))]
 
 
 # ----------------------------------------------------------- wireframe ----
@@ -263,60 +240,40 @@ def render_wireframe(pptx, width_px=1280):
     return [wf.draw(s) for s in prs.slides]
 
 
-# ------------------------------------------------------------- sheets ----
-def contact_sheets(images, per_sheet=6, width=1600, cols=2):
-    gap = 24
-    thumb_w = (width - gap * (cols + 1)) // cols
-    label_h = 28
-    font = ImageFont.truetype(str(FONTS / "Inter-Regular.ttf"), 16) \
-        if (FONTS / "Inter-Regular.ttf").exists() else ImageFont.load_default()
+def contact_sheets(images):
+    thumb_w = (WIDTH - GAP * (COLS + 1)) // COLS
+    font = ImageFont.truetype(str(FONT), 16)
     sheets = []
-    for start in range(0, len(images), per_sheet):
-        batch = images[start:start + per_sheet]
-        rows = -(-len(batch) // cols)
+    for start in range(0, len(images), PER_SHEET):
+        batch = images[start:start + PER_SHEET]
+        rows = -(-len(batch) // COLS)
         thumb_h = int(thumb_w * batch[0].height / batch[0].width)
-        sheet_h = gap + rows * (thumb_h + label_h + gap)
-        sheet = Image.new("RGB", (width, sheet_h), (32, 32, 32))
+        sheet = Image.new("RGB", (WIDTH, GAP + rows * (thumb_h + LABEL_H + GAP)),
+                          (32, 32, 32))
         d = ImageDraw.Draw(sheet)
         for i, img in enumerate(batch):
-            r, c = divmod(i, cols)
-            x = gap + c * (thumb_w + gap)
-            y = gap + r * (thumb_h + label_h + gap)
+            r, c = divmod(i, COLS)
+            x = GAP + c * (thumb_w + GAP)
+            y = GAP + r * (thumb_h + LABEL_H + GAP)
             d.text((x, y), f"slide {start + i + 1}", fill="white", font=font)
-            sheet.paste(img.resize((thumb_w, thumb_h)), (x, y + label_h))
+            sheet.paste(img.resize((thumb_w, thumb_h)), (x, y + LABEL_H))
         sheets.append(sheet)
     return sheets
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("pptx", type=Path)
-    ap.add_argument("--out", type=Path, help="output directory (default: beside the deck)")
-    ap.add_argument("--per-sheet", type=int, default=6)
-    ap.add_argument("--width", type=int, default=1600)
-    ap.add_argument("--backend", choices=["auto", "exact", "wireframe"], default="auto")
-    args = ap.parse_args()
-    if not args.pptx.exists():
-        sys.exit(f"not found: {args.pptx}")
-    images = None
-    backend = "wireframe"
-    if args.backend in ("auto", "exact"):
-        images = render_exact(args.pptx)
-        if images:
-            backend = "exact"
-        elif args.backend == "exact":
-            sys.exit("exact backend unavailable: install LibreOffice and poppler (pdftoppm)")
-    if images is None:
-        images = render_wireframe(args.pptx)
-    out_dir = args.out or args.pptx.parent
-    out_dir.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for n, sheet in enumerate(contact_sheets(images, args.per_sheet, args.width), 1):
-        p = out_dir / f"{args.pptx.stem}-sheet-{n}.png"
+    if len(sys.argv) != 2:
+        sys.exit(__doc__.strip())
+    pptx = Path(sys.argv[1])
+    if not pptx.exists():
+        sys.exit(f"not found: {pptx}")
+    images, backend = render_exact(pptx), "exact"
+    if not images:
+        images, backend = render_wireframe(pptx), "wireframe"
+    print(f"{backend} preview of {len(images)} slides:")
+    for n, sheet in enumerate(contact_sheets(images), 1):
+        p = pptx.parent / f"{pptx.stem}-sheet-{n}.png"
         sheet.save(p)
-        paths.append(p)
-    print(f"{backend} preview of {len(images)} slides → {len(paths)} sheet(s):")
-    for p in paths:
         print(f"  {p}")
 
 

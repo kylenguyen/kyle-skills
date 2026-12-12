@@ -67,9 +67,6 @@ def load_theme(path):
     for val in theme.get("svg_extra") or []:
         if not isinstance(val, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", val):
             raise SpecError(f"theme {path}: svg_extra value {val!r} is not #RRGGBB")
-    if theme.get("font", "Inter") != "Inter":
-        raise SpecError(f"theme {path}: only the bundled Inter font is supported "
-                        "(text is measured with its metrics)")
     for key in ("logo", "logo_on_dark"):
         if theme.get(key):
             logo = Path(theme[key])
@@ -99,10 +96,6 @@ def apply_theme(theme):
                    ("ink", "secondary", "tertiary", "accent", "muted", "white")}
 
 
-# Older icon colour names, kept so existing specs still build.
-_ICON_COLOR_ALIASES = {"blue": "ink", "navy": "ink", "light-blue": "tertiary",
-                       "red": "accent", "grey": "muted"}
-
 # Theme logo width: 1.9 in ≈ 137 px on Google Slides' 960 px canvas. The
 # footer zone below CONTENT_BOTTOM is reserved whether or not a logo is set,
 # so a deck that fits keeps fitting when the theme changes.
@@ -121,7 +114,6 @@ MAX_POINTS = 4       # columns / tiles / steps / icon items per block
 MAX_TIMELINE = 6
 MAX_TABLE_ROWS = 6
 MAX_TABLE_COLS = 4
-MAX_BLOCKS = 6       # backstop; the height check is the real gate
 
 # Fit report thresholds.
 WRAP_SLACK = 0.06    # text must still fit its box if rendered this much wider
@@ -150,46 +142,28 @@ apply_theme(load_theme(DEFAULT_THEME))
 # ------------------------------------------------------------ measuring ----
 # Text is wrapped with the real Inter metrics (Pillow + the bundled TTFs), the
 # same face PowerPoint and Google Slides use for the deck, so a measured height
-# is what the slide will show. Without the fonts the renderer falls back to a
-# generous character-count estimate and says so once.
+# is what the slide will show.
 
 _FONT_PX = 1000          # metrics are read at this pixel size and scaled
 _FONT_CACHE = {}
-_font_warned = False
-LINE_H = 1.22            # Inter ascent + descent in em; re-read from the TTF
 LINE_SAFETY = 1.04       # small margin for renderer differences after import
 
 
 def _font(bold=False):
-    """Pillow face for the bundled Inter weight, or None when unavailable."""
-    global _font_warned, LINE_H
-    key = bool(bold)
-    if key in _FONT_CACHE:
-        return _FONT_CACHE[key]
-    face = None
-    path = FONTS / ("Inter-Bold.ttf" if bold else "Inter-Regular.ttf")
-    try:
+    """Pillow face for the bundled Inter weight."""
+    if bold not in _FONT_CACHE:
         from PIL import ImageFont
-        if path.exists():
-            face = ImageFont.truetype(str(path), _FONT_PX)
-            asc, desc = face.getmetrics()
-            LINE_H = (asc + desc) / _FONT_PX
-    except ImportError:
-        face = None
-    if face is None and not _font_warned:
-        print(f"warning: {path} not available — text is estimated, not "
-              "measured, so layout may drift", file=sys.stderr)
-        _font_warned = True
-    _FONT_CACHE[key] = face
-    return face
+        path = FONTS / ("Inter-Bold.ttf" if bold else "Inter-Regular.ttf")
+        _FONT_CACHE[bold] = ImageFont.truetype(str(path), _FONT_PX)
+    return _FONT_CACHE[bold]
+
+
+LINE_H = sum(_font().getmetrics()) / _FONT_PX  # Inter ascent + descent in em
 
 
 def _text_w(text, size, bold=False):
     """Width (EMU) of one unwrapped line of `text` at `size` pt."""
-    face = _font(bold)
-    if face is None:  # generous: Inter averages ~0.47 em/char in sentences, ~0.62 in capitals
-        return Emu(int(len(text) * size * 0.62 * 12700))
-    return Emu(int(face.getlength(text) / _FONT_PX * size * 12700))
+    return Emu(int(_font(bold).getlength(text) / _FONT_PX * size * 12700))
 
 
 def _wrap(text, size, width, bold=False):
@@ -368,7 +342,6 @@ def _rasterize_svg(svg_string, width_px):
 
 def _icon_png(name, color="ink", px=192):
     """Return a PNG path for a bundled icon, tinted to a theme colour."""
-    color = _ICON_COLOR_ALIASES.get(color, color)
     if color not in ICON_COLORS:
         raise SpecError(f"icon colour {color!r} not in {sorted(ICON_COLORS)}")
     key = (name, ICON_COLORS[color], px)
@@ -1017,9 +990,6 @@ def slide_content(prs, spec):
     """The general content slide: header + composable blocks on a grid."""
     _require(spec, ["title", "blocks"], "content")
     blocks = spec["blocks"]
-    if len(blocks) > MAX_BLOCKS:
-        raise SpecError(f"content slide has {len(blocks)} blocks; limit is "
-                        f"{MAX_BLOCKS} — split the slide")
     for b in blocks:
         kind = b.get("block")
         if kind not in BLOCKS:
@@ -1163,74 +1133,6 @@ def slide_quote(prs, spec):
     return s
 
 
-# -------------------------------------------------- legacy type mapping ----
-def _legacy_to_content(entry):
-    """Rewrite a single-purpose slide type as a one-or-two-block content slide
-    so older specs keep rendering."""
-    t = entry["type"]
-    if t == "message":
-        _require(entry, ["message"], "message")
-        cols = entry.get("columns") or []
-        points = entry.get("points") or []
-        if cols and points:
-            raise SpecError("'message' slide takes 'columns' or 'points', not both")
-        if not cols and not points:
-            raise SpecError("'message' slide needs 'columns' or 'points'")
-        if cols:
-            for col in cols:
-                _require(col, ["title", "body"], "message column")
-            block = {"block": "columns", "items": cols}
-        else:
-            block = {"block": "points", "items": points}
-        return {"type": "content", "title": entry["message"],
-                "kicker": entry.get("kicker"), "blocks": [block]}
-    if t == "kpi":
-        _require(entry, ["title", "tiles"], "kpi")
-        return {"type": "content", "title": entry["title"],
-                "kicker": entry.get("kicker"),
-                "blocks": [{"block": "kpis", "tiles": entry["tiles"],
-                            "source": entry.get("source")}]}
-    if t == "chart":
-        _require(entry, ["title", "chart"], "chart")
-        if entry.get("takeaway"):
-            ta = entry["takeaway"]
-            _require(ta, ["title", "body"], "takeaway")
-            blocks = [
-                {"block": "chart", "chart": entry["chart"],
-                 "placement": "left", "width": 0.62},
-                {"block": "callout", "placement": "right",
-                 "title": ta["title"], "body": ta["body"]},
-            ]
-        else:
-            blocks = [{"block": "chart", "chart": entry["chart"]}]
-        return {"type": "content", "title": entry["title"],
-                "kicker": entry.get("kicker"), "blocks": blocks}
-    if t == "process":
-        _require(entry, ["title", "steps"], "process")
-        return {"type": "content", "title": entry["title"],
-                "kicker": entry.get("kicker"),
-                "blocks": [{"block": "process", "steps": entry["steps"],
-                            "caption": entry.get("caption"),
-                            "highlight_last": entry.get("highlight_last", True)}]}
-    if t == "timeline":
-        _require(entry, ["title", "milestones"], "timeline")
-        return {"type": "content", "title": entry["title"],
-                "kicker": entry.get("kicker"),
-                "blocks": [{"block": "timeline",
-                            "milestones": entry["milestones"]}]}
-    if t == "table":
-        _require(entry, ["title", "columns", "rows"], "table")
-        return {"type": "content", "title": entry["title"],
-                "kicker": entry.get("kicker"),
-                "blocks": [{"block": "table", "columns": entry["columns"],
-                            "rows": entry["rows"],
-                            "takeaway": entry.get("takeaway")}]}
-    raise SpecError(f"unknown slide type {t!r}")
-
-
-LEGACY_TYPES = {"message", "kpi", "chart", "process", "timeline", "table"}
-
-
 # ---------------------------------------------------------------- build ----
 def build(spec, out_path):
     """Render `spec` to `out_path`. Returns (slide_count, fit_notes)."""
@@ -1267,12 +1169,9 @@ def build(spec, out_path):
                 slide_quote(prs, entry)
             elif kind == "content":
                 slide_content(prs, entry)
-            elif kind in LEGACY_TYPES:
-                slide_content(prs, _legacy_to_content(entry))
             else:
                 raise SpecError(
-                    f"unknown slide type {kind!r}; valid: "
-                    f"{sorted({'section', 'quote', 'content'} | LEGACY_TYPES)}")
+                    f"unknown slide type {kind!r}; valid: content, quote, section")
 
     render(body)
     appendix = spec.get("appendix") or []
