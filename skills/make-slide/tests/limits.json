@@ -143,11 +143,11 @@
           "block": "table",
           "columns": ["Business unit", "Availability target", "Achieved this quarter", "Open remediation items"],
           "rows": [
-            ["FairPrice online grocery", "99.9% monthly", "99.95% every month", "Two cache capacity items"],
-            ["FairPrice store point of sale", "99.95% monthly", "99.97% every month", "One network failover item"],
-            ["Kopitiam ordering", "99.5% monthly", "99.7% every month", "None outstanding"],
-            ["Unity pharmacy systems", "99.9% monthly", "99.9% every month", "One alert threshold item"],
-            ["Link loyalty platform", "99.9% monthly", "99.93% every month", "Two observability items"],
+            ["Online grocery storefront", "99.9% monthly", "99.95% every month", "Two cache capacity items"],
+            ["Retail store point of sale", "99.95% monthly", "99.97% every month", "One network failover item"],
+            ["Kiosk ordering", "99.5% monthly", "99.7% every month", "None outstanding"],
+            ["Pharmacy dispensing systems", "99.9% monthly", "99.9% every month", "One alert threshold item"],
+            ["Member loyalty platform", "99.9% monthly", "99.93% every month", "Two observability items"],
             ["Group data platform", "99.5% monthly", "99.8% every month", "None outstanding"]
           ],
           "takeaway": "Six of six business units met target; the five open items all have owners and dates."
@@ -165,7 +165,7 @@
           "path": "fixture.svg",
           "height": 3.0,
           "caption": "Traffic moves from the degraded region to the healthy region within sixty seconds of detection",
-          "credit": "Diagram: Reliability Engineering, FairPrice Group, internal"
+          "credit": "Diagram: Reliability Engineering, Platform Group, internal"
         },
         {
           "block": "points",
@@ -197,7 +197,7 @@
     {
       "type": "quote",
       "text": "Reliable, scalable, well-observed platforms let every squad ship with confidence and give every customer a store that is always open.",
-      "attribution": "Reliability Engineering, FairPrice Group"
+      "attribution": "Reliability Engineering, Platform Group"
     }
   ],
   "appendix": [
@@ -211,9 +211,9 @@
           "rows": [
             ["Checkout cache capacity increase", "Platform squad", "30 Sep 2026"],
             ["Store network failover retest", "Store systems squad", "15 Oct 2026"],
-            ["Pharmacy alert threshold review", "Unity squad", "30 Sep 2026"],
-            ["Loyalty tracing coverage", "Link squad", "31 Oct 2026"],
-            ["Loyalty dashboard consolidation", "Link squad", "31 Oct 2026"]
+            ["Pharmacy alert threshold review", "Pharmacy squad", "30 Sep 2026"],
+            ["Loyalty tracing coverage", "Loyalty squad", "31 Oct 2026"],
+            ["Loyalty dashboard consolidation", "Loyalty squad", "31 Oct 2026"]
           ]
         }
       ]

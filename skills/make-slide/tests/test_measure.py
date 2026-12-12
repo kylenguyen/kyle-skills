@@ -90,7 +90,7 @@ check(all(left + tw <= int(step_w) - notch for left, tw, _ in cells),
 # 5. Reference decks build with a clean fit report ---------------------------
 example = json.loads((SKILL / "EXAMPLE.json").read_text())
 out, count, notes = build(example, SKILL)
-check(count == 13 and not notes, f"EXAMPLE.json: {count} slides, fit notes: {notes}")
+check(count == 15 and not notes, f"EXAMPLE.json: {count} slides, fit notes: {notes}")
 
 limits = json.loads((HERE / "limits.json").read_text())
 out, count, notes = build(limits, HERE)

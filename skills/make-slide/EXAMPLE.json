@@ -1,40 +1,40 @@
 {
-  "title": "Product Engineering",
-  "subtitle": "A transition from Software Engineering…",
-  "date": "26 Aug 2026",
-  "output": "Product Engineering — Deck v0.1.pptx",
+  "title": "Platform Engineering",
+  "subtitle": "Quarterly review, Q3 2026",
+  "date": "02 Oct 2026",
+  "output": "Platform Engineering — Q3 Review v0.1.pptx",
   "agenda": [
-    "Why the transition is happening",
-    "What a Product Engineer represents",
-    "How ways of working change",
-    "Rollout timeline and next steps"
+    "Where the quarter landed",
+    "What the team delivered",
+    "How releases now work",
+    "Plan for the next quarter"
   ],
   "slides": [
     {
       "type": "section",
       "number": "01",
-      "title": "Why the transition is happening",
-      "subtitle": "Aligning FairPrice Group with modern product-led engineering"
+      "title": "Where the quarter landed",
+      "subtitle": "Reliability, delivery speed and cost against the Q3 targets"
     },
     {
       "type": "content",
-      "kicker": "Why the change",
-      "title": "Engineers now own product outcomes, not just feature delivery.",
+      "kicker": "The quarter",
+      "title": "The platform met all three Q3 targets for the first time.",
       "blocks": [
         {
           "block": "columns",
           "items": [
             {
-              "title": "Industry standard",
-              "body": "Product-led organisations like Shopify, Airbnb and Stripe treat engineers as drivers of product outcomes, not just feature builders."
+              "title": "Reliability",
+              "body": "Availability reached 99.9% after the new on-call rota and automated failover went live in July."
             },
             {
-              "title": "Explicit accountability",
-              "body": "Engineering is now tied to customer experience, system reliability, operational efficiency and product KPIs."
+              "title": "Delivery speed",
+              "body": "Lead time from merge to production fell to two days as manual release approvals were removed."
             },
             {
-              "title": "A clear, formal title",
-              "body": "Renaming to Product Engineer makes this responsibility visible in role charters and career conversations."
+              "title": "Cost",
+              "body": "Right-sizing the build fleet and retiring two legacy clusters cut monthly run cost by 18%."
             }
           ]
         }
@@ -43,30 +43,30 @@
     {
       "type": "section",
       "number": "02",
-      "title": "What a Product Engineer represents"
+      "title": "What the team delivered"
     },
     {
       "type": "content",
-      "kicker": "The role",
-      "title": "Three traits define the role.",
+      "kicker": "Delivered",
+      "title": "Three investments drove the result.",
       "blocks": [
         {
           "block": "icons",
           "items": [
             {
-              "icon": "settings",
-              "label": "Technical excellence",
-              "body": "Systems thinking focused on reliability, scalability and sustainability."
+              "icon": "shield-check",
+              "label": "Automated failover",
+              "body": "Traffic moves to a healthy region within a minute of a failed health check."
             },
             {
-              "icon": "chart-line",
-              "label": "Product instincts",
-              "body": "AI, automation and product metrics as everyday engineering practice."
+              "icon": "rocket",
+              "label": "Self-service releases",
+              "body": "Squads ship through one pipeline with built-in tests and rollback."
             },
             {
-              "icon": "users",
-              "label": "Collaborative partner",
-              "body": "One unified product team with Product Managers and Designers."
+              "icon": "gauge",
+              "label": "Service objectives",
+              "body": "Every customer-facing service now has an objective and a burn-rate alert."
             }
           ]
         }
@@ -74,22 +74,22 @@
     },
     {
       "type": "content",
-      "title": "Product Engineers are accountable for three outcomes.",
+      "title": "Every headline measure moved the right way.",
       "blocks": [
         {
           "block": "kpis",
           "tiles": [
-            { "value": "99.9%", "delta": "▲ 0.4 pt YoY", "label": "Availability" },
+            { "value": "99.9%", "delta": "▲ 0.4 pt QoQ", "label": "Availability" },
             { "value": "-38%", "delta": "▼ incident volume", "label": "Sev-1 incidents" },
             { "value": "2.1d", "delta": "▼ from 5.4d", "label": "Lead time" }
           ],
-          "source": "Reliability dashboard, Q3 FY26"
+          "source": "Reliability dashboard, Q3 2026"
         }
       ]
     },
     {
       "type": "content",
-      "title": "Reliability is trending the right way.",
+      "title": "Availability has improved for three quarters running.",
       "blocks": [
         {
           "block": "chart",
@@ -107,62 +107,72 @@
           "block": "callout",
           "placement": "right",
           "title": "So what",
-          "body": "Availability improved three quarters running; the Q4 target needs the new on-call model to land."
+          "body": "Holding 99.9% through Q4 depends on finishing failover for the two remaining batch services."
         }
       ]
     },
     {
+      "type": "section",
+      "number": "03",
+      "title": "How releases now work"
+    },
+    {
       "type": "content",
-      "title": "Every change is owned from design to live customer impact.",
+      "title": "Every change follows one path from merge to monitored release.",
       "blocks": [
         {
           "block": "process",
           "steps": [
-            { "title": "Design", "body": "PM, Engineering and Design shape it together" },
-            { "title": "Build", "body": "AI-assisted, telemetry from day one" },
-            { "title": "Verify", "body": "Performance & resiliency gates before launch" },
-            { "title": "Own", "body": "Engineers watch the product KPIs move" }
+            { "title": "Merge", "body": "Review and automated tests pass on the main branch" },
+            { "title": "Stage", "body": "Deployed to staging with production-like data" },
+            { "title": "Canary", "body": "Five percent of traffic for thirty minutes" },
+            { "title": "Release", "body": "Full rollout with automatic rollback on alerts" }
           ],
-          "caption": "Ownership continues after deploy: the engineer who built the change tracks its customer impact."
+          "caption": "The squad that merged the change watches its service objective until the release completes."
         }
       ]
     },
     {
+      "type": "section",
+      "number": "04",
+      "title": "Plan for the next quarter"
+    },
+    {
       "type": "content",
-      "title": "The transition completes with the first outcomes review in Jan 2027.",
+      "title": "Q4 closes with the first year-end review in Jan 2027.",
       "blocks": [
         {
           "block": "timeline",
           "milestones": [
-            { "when": "Sep 2026", "text": "Title change announced org-wide" },
-            { "when": "Oct 2026", "text": "Product-metric training for all squads" },
-            { "when": "Nov 2026", "text": "KPI ownership in every squad charter" },
-            { "when": "Jan 2027", "text": "First outcomes review cycle", "highlight": true }
+            { "when": "Oct 2026", "text": "Failover extended to batch services" },
+            { "when": "Nov 2026", "text": "Load test at double peak volume" },
+            { "when": "Dec 2026", "text": "Change freeze with runbooks signed off" },
+            { "when": "Jan 2027", "text": "Year-end reliability review", "highlight": true }
           ]
         }
       ]
     },
     {
       "type": "quote",
-      "text": "Reliable, scalable, AI-first product experiences that drive customer and product outcomes at FairPrice Group.",
-      "attribution": "Product Engineering @ Digital Product Development"
+      "text": "A platform squads can trust is one they stop thinking about, so their time goes to the product.",
+      "attribution": "Platform Engineering team charter"
     }
   ],
   "appendix": [
     {
       "type": "content",
-      "title": "The change is in accountability, not in the craft.",
+      "title": "Each open item has an owner and a due date.",
       "blocks": [
         {
           "block": "table",
-          "columns": ["Dimension", "Software Engineer", "Product Engineer"],
+          "columns": ["Item", "Owner", "Due"],
           "rows": [
-            ["Primary focus", "Feature delivery", "Product outcomes"],
-            ["Success measure", "Velocity, story points", "Customer and product KPIs"],
-            ["Telemetry", "On request", "Everyday practice"],
-            ["Partnership", "Handoff from PM", "One unified product team"]
+            ["Batch service failover", "Platform squad", "31 Oct 2026"],
+            ["Peak load test", "Reliability squad", "30 Nov 2026"],
+            ["Runbook sign-off", "Every service owner", "15 Dec 2026"],
+            ["Legacy cluster retirement", "Infrastructure squad", "31 Dec 2026"]
           ],
-          "takeaway": "The change is in accountability, not in the craft."
+          "takeaway": "Four items remain open; none blocks the Q4 targets."
         }
       ]
     }
