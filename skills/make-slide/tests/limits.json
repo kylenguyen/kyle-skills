@@ -1,0 +1,222 @@
+{
+  "title": "Reliability Engineering Quarterly Review FY27 Q1",
+  "subtitle": "How platform teams measured, tested and improved service reliability across every business unit this quarter",
+  "date": "11 Sep 2026",
+  "output": "limits — Deck v0.1.pptx",
+  "agenda": [
+    "Availability and latency results across the online and store platforms",
+    "Load and resiliency test findings for the checkout and payments journeys",
+    "Incident trends, response times and the runbook changes they produced",
+    "Capacity headroom for the year-end trading peak and Chinese New Year",
+    "Observability coverage gaps and the monitors that close them",
+    "Decisions needed on tooling, staffing and the next quarter's test calendar"
+  ],
+  "slides": [
+    {
+      "type": "section",
+      "number": "01",
+      "title": "Availability and latency results across the online and store platforms",
+      "subtitle": "Every figure below comes from the reliability dashboard export dated 01 Sep 2026, covering the full quarter"
+    },
+    {
+      "type": "content",
+      "kicker": "Availability results",
+      "title": "Four platform changes lifted availability above target on every customer journey this quarter.",
+      "blocks": [
+        {
+          "block": "columns",
+          "items": [
+            {
+              "title": "Multi-zone database failover",
+              "body": "Automatic failover between availability zones now completes inside the recovery objective, removing the manual runbook step that caused the longest outage of the previous quarter."
+            },
+            {
+              "title": "Checkout cache warming",
+              "body": "Warming the product and price caches before each trading peak cut cold-start latency by half and stopped the error spikes that followed every deployment window."
+            },
+            {
+              "title": "Queue-based order intake",
+              "body": "Orders now land in a durable queue before fulfilment processing, so a slow downstream system delays confirmation instead of rejecting the customer's basket."
+            },
+            {
+              "title": "Regional traffic steering",
+              "body": "Health-based traffic steering moves customers away from a degraded region within one minute, which kept two partial incidents invisible to shoppers."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "content",
+      "kicker": "Test findings",
+      "title": "Each journey now has a measured limit, a known failure mode and a recovery path.",
+      "blocks": [
+        {
+          "block": "icons",
+          "items": [
+            { "icon": "gauge", "label": "Throughput limit known", "body": "Every journey has a measured peak throughput with a documented breaking point and headroom." },
+            { "icon": "shield-check", "label": "Failure mode documented", "body": "Each injected fault has an observed behaviour recorded against the expected behaviour." },
+            { "icon": "refresh", "label": "Recovery path proven", "body": "Recovery time was measured against the disaster recovery tier floor for every test." },
+            { "icon": "bell", "label": "Alerts tuned", "body": "Thresholds were adjusted wherever a test showed an alert firing late or not firing." }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "content",
+      "title": "Headline reliability numbers moved in the right direction on all four measures.",
+      "blocks": [
+        {
+          "block": "kpis",
+          "tiles": [
+            { "value": "99.95%", "delta": "▲ 0.25 pt QoQ", "label": "Checkout availability" },
+            { "value": "-38%", "delta": "▼ Sev-1 count QoQ", "label": "Major incidents" },
+            { "value": "2.1 d", "delta": "▼ from 5.4 d", "label": "Change lead time" },
+            { "value": "1.2m", "delta": "▼ 12% run cost", "label": "SGD platform spend" }
+          ],
+          "source": "Reliability dashboard export, 01 Sep 2026"
+        }
+      ]
+    },
+    {
+      "type": "content",
+      "title": "Checkout latency fell every month once cache warming went live in June.",
+      "blocks": [
+        {
+          "block": "chart",
+          "placement": "left",
+          "width": 0.35,
+          "chart": {
+            "kind": "column",
+            "categories": ["Jun", "Jul", "Aug"],
+            "series": [{ "name": "p95 latency (ms)", "values": [820, 610, 540] }],
+            "highlight": "Aug"
+          }
+        },
+        {
+          "block": "callout",
+          "placement": "right",
+          "title": "Decision needed today",
+          "body": "The August figure sits inside the service level objective for the first time, but the trading peak will double request volume. Approving the cache capacity increase this month keeps latency inside target through the year-end peak and into Chinese New Year trading."
+        }
+      ]
+    },
+    {
+      "type": "content",
+      "kicker": "Resiliency test",
+      "title": "Resiliency testing injects real faults under load to prove safe degradation and recovery.",
+      "blocks": [
+        {
+          "block": "process",
+          "steps": [
+            { "title": "Assess", "body": "Review the high availability posture of every resource and its zones" },
+            { "title": "Inject", "body": "Introduce one fault at a time under load, normally at throughput limit" },
+            { "title": "Judge", "body": "Compare expected against observed behaviour with evidence captured per step" },
+            { "title": "Improve", "body": "Correct runbooks, add missing alerts and adjust the thresholds found wanting" }
+          ],
+          "caption": "Recovery is measured against the recovery time floor from the disaster recovery tier or a stricter target."
+        }
+      ]
+    },
+    {
+      "type": "content",
+      "title": "The test calendar runs every journey twice before the year-end trading peak.",
+      "blocks": [
+        {
+          "block": "timeline",
+          "milestones": [
+            { "when": "Sep 2026", "text": "Checkout and payments load tests complete at agreed peak" },
+            { "when": "Oct 2026", "text": "Store point-of-sale resiliency tests across all zones finish" },
+            { "when": "Q3 FY27", "text": "Fulfilment and delivery journeys tested at double volume" },
+            { "when": "Nov 2026", "text": "Second full pass of every journey with fixes applied" },
+            { "when": "Dec 2026", "text": "Change freeze begins with all runbooks signed off" },
+            { "when": "Jan 2027", "text": "Peak trading review closes the calendar for the year", "highlight": true }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "content",
+      "title": "Every business unit now meets or beats its availability target.",
+      "blocks": [
+        {
+          "block": "table",
+          "columns": ["Business unit", "Availability target", "Achieved this quarter", "Open remediation items"],
+          "rows": [
+            ["FairPrice online grocery", "99.9% monthly", "99.95% every month", "Two cache capacity items"],
+            ["FairPrice store point of sale", "99.95% monthly", "99.97% every month", "One network failover item"],
+            ["Kopitiam ordering", "99.5% monthly", "99.7% every month", "None outstanding"],
+            ["Unity pharmacy systems", "99.9% monthly", "99.9% every month", "One alert threshold item"],
+            ["Link loyalty platform", "99.9% monthly", "99.93% every month", "Two observability items"],
+            ["Group data platform", "99.5% monthly", "99.8% every month", "None outstanding"]
+          ],
+          "takeaway": "Six of six business units met target; the five open items all have owners and dates."
+        }
+      ]
+    },
+    {
+      "type": "content",
+      "title": "Store traffic steering keeps a degraded region invisible to shoppers within a minute.",
+      "blocks": [
+        {
+          "block": "image",
+          "placement": "left",
+          "width": 0.5,
+          "path": "fixture.svg",
+          "height": 3.0,
+          "caption": "Traffic moves from the degraded region to the healthy region within sixty seconds of detection",
+          "credit": "Diagram: Reliability Engineering, FairPrice Group, internal"
+        },
+        {
+          "block": "points",
+          "placement": "right",
+          "items": [
+            "Health checks run every ten seconds against every region and every customer-facing journey endpoint.",
+            "Three consecutive failed checks mark a region degraded and start the traffic steering runbook.",
+            "Steering completes within one minute and holds until the region passes checks for five minutes.",
+            "Two partial incidents this quarter were handled this way with no customer-visible errors recorded."
+          ]
+        }
+      ]
+    },
+    {
+      "type": "content",
+      "title": "Observability coverage now spans every tier of every customer-facing journey.",
+      "blocks": [
+        {
+          "block": "text",
+          "body": "Every customer-facing journey now has a service level objective, a burn-rate alert and an owning squad recorded in the monitoring catalogue. The remaining gaps sit in two internal batch systems that feed reporting, and both are scheduled for coverage before the year-end change freeze begins."
+        },
+        {
+          "block": "callout",
+          "title": "So what",
+          "body": "Coverage is complete where customers can feel an outage, so the next quarter's effort moves from adding monitors to tuning the ones that fire late."
+        }
+      ]
+    },
+    {
+      "type": "quote",
+      "text": "Reliable, scalable, well-observed platforms let every squad ship with confidence and give every customer a store that is always open.",
+      "attribution": "Reliability Engineering, FairPrice Group"
+    }
+  ],
+  "appendix": [
+    {
+      "type": "content",
+      "title": "Open remediation items each have an owner and a completion date.",
+      "blocks": [
+        {
+          "block": "table",
+          "columns": ["Item", "Owner", "Due"],
+          "rows": [
+            ["Checkout cache capacity increase", "Platform squad", "30 Sep 2026"],
+            ["Store network failover retest", "Store systems squad", "15 Oct 2026"],
+            ["Pharmacy alert threshold review", "Unity squad", "30 Sep 2026"],
+            ["Loyalty tracing coverage", "Link squad", "31 Oct 2026"],
+            ["Loyalty dashboard consolidation", "Link squad", "31 Oct 2026"]
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,170 @@
+{
+  "title": "Product Engineering",
+  "subtitle": "A transition from Software Engineering…",
+  "date": "26 Aug 2026",
+  "output": "Product Engineering — Deck v0.1.pptx",
+  "agenda": [
+    "Why the transition is happening",
+    "What a Product Engineer represents",
+    "How ways of working change",
+    "Rollout timeline and next steps"
+  ],
+  "slides": [
+    {
+      "type": "section",
+      "number": "01",
+      "title": "Why the transition is happening",
+      "subtitle": "Aligning FairPrice Group with modern product-led engineering"
+    },
+    {
+      "type": "content",
+      "kicker": "Why the change",
+      "title": "Engineers now own product outcomes, not just feature delivery.",
+      "blocks": [
+        {
+          "block": "columns",
+          "items": [
+            {
+              "title": "Industry standard",
+              "body": "Product-led organisations like Shopify, Airbnb and Stripe treat engineers as drivers of product outcomes, not just feature builders."
+            },
+            {
+              "title": "Explicit accountability",
+              "body": "Engineering is now tied to customer experience, system reliability, operational efficiency and product KPIs."
+            },
+            {
+              "title": "A clear, formal title",
+              "body": "Renaming to Product Engineer makes this responsibility visible in role charters and career conversations."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "number": "02",
+      "title": "What a Product Engineer represents"
+    },
+    {
+      "type": "content",
+      "kicker": "The role",
+      "title": "Three traits define the role.",
+      "blocks": [
+        {
+          "block": "icons",
+          "items": [
+            {
+              "icon": "settings",
+              "label": "Technical excellence",
+              "body": "Systems thinking focused on reliability, scalability and sustainability."
+            },
+            {
+              "icon": "chart-line",
+              "label": "Product instincts",
+              "body": "AI, automation and product metrics as everyday engineering practice."
+            },
+            {
+              "icon": "users",
+              "label": "Collaborative partner",
+              "body": "One unified product team with Product Managers and Designers."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "content",
+      "title": "Product Engineers are accountable for three outcomes.",
+      "blocks": [
+        {
+          "block": "kpis",
+          "tiles": [
+            { "value": "99.9%", "delta": "▲ 0.4 pt YoY", "label": "Availability" },
+            { "value": "-38%", "delta": "▼ incident volume", "label": "Sev-1 incidents" },
+            { "value": "2.1d", "delta": "▼ from 5.4d", "label": "Lead time" }
+          ],
+          "source": "Reliability dashboard, Q3 FY26"
+        }
+      ]
+    },
+    {
+      "type": "content",
+      "title": "Reliability is trending the right way.",
+      "blocks": [
+        {
+          "block": "chart",
+          "placement": "left",
+          "width": 0.62,
+          "chart": {
+            "kind": "column",
+            "categories": ["Q1", "Q2", "Q3", "Q4 target"],
+            "series": [
+              { "name": "Availability %", "values": [99.2, 99.5, 99.7, 99.9] }
+            ]
+          }
+        },
+        {
+          "block": "callout",
+          "placement": "right",
+          "title": "So what",
+          "body": "Availability improved three quarters running; the Q4 target needs the new on-call model to land."
+        }
+      ]
+    },
+    {
+      "type": "content",
+      "title": "Every change is owned from design to live customer impact.",
+      "blocks": [
+        {
+          "block": "process",
+          "steps": [
+            { "title": "Design", "body": "PM, Engineering and Design shape it together" },
+            { "title": "Build", "body": "AI-assisted, telemetry from day one" },
+            { "title": "Verify", "body": "Performance & resiliency gates before launch" },
+            { "title": "Own", "body": "Engineers watch the product KPIs move" }
+          ],
+          "caption": "Ownership continues after deploy: the engineer who built the change tracks its customer impact."
+        }
+      ]
+    },
+    {
+      "type": "content",
+      "title": "The transition completes with the first outcomes review in Jan 2027.",
+      "blocks": [
+        {
+          "block": "timeline",
+          "milestones": [
+            { "when": "Sep 2026", "text": "Title change announced org-wide" },
+            { "when": "Oct 2026", "text": "Product-metric training for all squads" },
+            { "when": "Nov 2026", "text": "KPI ownership in every squad charter" },
+            { "when": "Jan 2027", "text": "First outcomes review cycle", "highlight": true }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "quote",
+      "text": "Reliable, scalable, AI-first product experiences that drive customer and product outcomes at FairPrice Group.",
+      "attribution": "Product Engineering @ Digital Product Development"
+    }
+  ],
+  "appendix": [
+    {
+      "type": "content",
+      "title": "The change is in accountability, not in the craft.",
+      "blocks": [
+        {
+          "block": "table",
+          "columns": ["Dimension", "Software Engineer", "Product Engineer"],
+          "rows": [
+            ["Primary focus", "Feature delivery", "Product outcomes"],
+            ["Success measure", "Velocity, story points", "Customer and product KPIs"],
+            ["Telemetry", "On request", "Everyday practice"],
+            ["Partnership", "Handoff from PM", "One unified product team"]
+          ],
+          "takeaway": "The change is in accountability, not in the craft."
+        }
+      ]
+    }
+  ]
+}
