@@ -209,7 +209,7 @@ class Wireframe:
             size = (r0.font.size.pt if r0.font.size else 12)
             bold = bool(r0.font.bold)
             font = self.font(size, bold)
-            color = self.rgb(r0.font.color, (0, 47, 108))
+            color = self.rgb(r0.font.color, (0, 0, 0))
             text = "".join(r.text for r in runs)
             align = para.alignment
             for line in self.wrap(text, font, width, tf.word_wrap):

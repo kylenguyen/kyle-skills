@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Render an FPG Brand 2026 deck from a deck-spec JSON.
+"""Render a 16:9 slide deck (.pptx) from a deck-spec JSON.
 
 Usage: python3 build_deck.py <spec.json> [output.pptx]
        python3 build_deck.py --icons
 
-All layout, brand colours and typography live here; the spec supplies only
-content. A spec that breaks the house rules (caps, slide height, 11 pt floor,
+All layout and typography live here and the colours and optional logo come
+from a theme file (assets/theme.json, or the spec's "theme" path); the spec
+supplies only content. A spec that breaks the house rules (caps, slide height, 11 pt floor,
 text that overflows its container) fails with an error naming the slide and
 what to trim. After a successful build, a fit report lists any container that
 is nearly full or any slide that is mostly empty.
@@ -30,40 +31,87 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Emu, Inches, Pt
 
-# ---------------------------------------------------------------- brand ----
-# Fixed by the FairPrice Group Brand Playbook (Mar 2026). Do not change per deck.
+# ---------------------------------------------------------------- theme ----
+# Colours and the optional logo come from a theme file, never from the spec
+# or per-deck edits here. apply_theme() sets the module-level colours below.
 
-FONT = "Inter"  # Google Font; maps cleanly on Google Slides import
+FONT = "Inter"  # Google Font; maps cleanly on PowerPoint, Google Slides, Keynote
 
-DARK_BLUE = RGBColor(0x00, 0x2F, 0x6C)   # FairPrice Group Dark Blue: headings, body, primary data
-FP_BLUE = RGBColor(0x00, 0x55, 0x96)     # FairPrice Blue: process shade, 3rd chart series
-LIGHT_BLUE = RGBColor(0x00, 0x76, 0xA8)  # FairPrice Group Light Blue: process shade, 2nd chart series
-RED = RGBColor(0xDA, 0x29, 0x1C)         # FairPrice Group Red: emphasis only (rules, deltas, highlight)
-DARK_GREY = RGBColor(0x66, 0x66, 0x66)   # Dark Grey: muted text, captions, 4th chart series
-WHITE = RGBColor(0xFF, 0xFF, 0xFF)
+THEME_COLORS = ("ink", "secondary", "tertiary", "accent", "muted", "tile", "white")
 
-INK = DARK_BLUE
-MUTED = DARK_GREY
 
-# Derived tints of Dark Blue (grounds and rules only).
-ON_DARK_SOFT = RGBColor(0xCC, 0xD5, 0xE2)  # 20 % — subtitle text on a Dark Blue ground
-CHART_MUTE = RGBColor(0xBF, 0xCB, 0xDA)    # 25 % — non-highlighted data points
-HAIRLINE = RGBColor(0xE6, 0xEA, 0xF0)      # 10 % — rules, timeline track
-TILE_BG = RGBColor(0xF2, 0xF5, 0xF8)       #  5 % — KPI tiles, callouts, ghost numbers
-ROW_ALT = RGBColor(0xF7, 0xF9, 0xFB)       #  3 % — table banding
+def _rgb(hex_str):
+    return RGBColor.from_string(hex_str.lstrip("#").upper())
 
-ICON_COLORS = {"blue": "#002F6C", "light-blue": "#0076A8", "red": "#DA291C",
-               "grey": "#666666", "white": "#FFFFFF"}
-_ICON_COLOR_ALIASES = {"navy": "blue", "muted": "grey"}  # accepted aliases
 
-# Logo: 1.9 in ≈ 137 px on Google Slides' 960 px canvas (minimum 95 px);
-# clear space ≥ the height of the "P" (~0.3 in).
+def _mix(color, pct):
+    """`pct` of `color` over white, as a tint for grounds and rules."""
+    return RGBColor(*(round(255 - (255 - c) * pct) for c in color))
+
+
+def load_theme(path):
+    """Read and validate a theme file. Relative logo paths resolve against it."""
+    import re
+    path = Path(path)
+    try:
+        theme = json.loads(path.read_text())
+    except FileNotFoundError:
+        raise SpecError(f"theme file not found: {path}")
+    except json.JSONDecodeError as e:
+        raise SpecError(f"theme file {path} is not valid JSON: {e}")
+    colors = theme.get("colors") or {}
+    for key in THEME_COLORS:
+        val = colors.get(key)
+        if not isinstance(val, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", val):
+            raise SpecError(f"theme {path}: colors.{key} must be a #RRGGBB value, got {val!r}")
+    for val in theme.get("svg_extra") or []:
+        if not isinstance(val, str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", val):
+            raise SpecError(f"theme {path}: svg_extra value {val!r} is not #RRGGBB")
+    if theme.get("font", "Inter") != "Inter":
+        raise SpecError(f"theme {path}: only the bundled Inter font is supported "
+                        "(text is measured with its metrics)")
+    for key in ("logo", "logo_on_dark"):
+        if theme.get(key):
+            logo = Path(theme[key])
+            theme[key] = logo if logo.is_absolute() else path.resolve().parent / logo
+    return theme
+
+
+def apply_theme(theme):
+    """Set the renderer's colours and logo from a loaded theme."""
+    global THEME, INK, SECONDARY, TERTIARY, ACCENT, MUTED, WHITE, TILE_BG
+    global ON_DARK_SOFT, CHART_MUTE, HAIRLINE, ROW_ALT, ICON_COLORS
+    THEME = theme
+    c = {k: _rgb(theme["colors"][k]) for k in THEME_COLORS}
+    INK = c["ink"]              # headings, body, primary data, title-slide ground
+    SECONDARY = c["secondary"]  # 2nd process shade and chart series, title-slide shape
+    TERTIARY = c["tertiary"]    # 3rd process shade and chart series
+    ACCENT = c["accent"]        # emphasis only: rules, kickers, deltas, highlights
+    MUTED = c["muted"]          # labels, captions, sources, 4th chart series
+    TILE_BG = c["tile"]         # KPI tiles, callouts, ghost numbers
+    WHITE = c["white"]
+    # Tints of ink (grounds and rules only).
+    ON_DARK_SOFT = _mix(INK, 0.20)  # subtitle text on an ink ground
+    CHART_MUTE = _mix(INK, 0.25)    # non-highlighted data points
+    HAIRLINE = _mix(INK, 0.10)      # rules, timeline track
+    ROW_ALT = _mix(INK, 0.03)       # table banding
+    ICON_COLORS = {k: theme["colors"][k] for k in
+                   ("ink", "secondary", "tertiary", "accent", "muted", "white")}
+
+
+# Older icon colour names, kept so existing specs still build.
+_ICON_COLOR_ALIASES = {"blue": "ink", "navy": "ink", "light-blue": "tertiary",
+                       "red": "accent", "grey": "muted"}
+
+# Theme logo width: 1.9 in ≈ 137 px on Google Slides' 960 px canvas. The
+# footer zone below CONTENT_BOTTOM is reserved whether or not a logo is set,
+# so a deck that fits keeps fitting when the theme changes.
 LOGO_W = Inches(1.9)
 
 SLIDE_W = Inches(13.333)
 SLIDE_H = Inches(7.5)
 MARGIN = Inches(0.75)
-CONTENT_BOTTOM = SLIDE_H - Inches(1.1)   # logo zone incl. clear space
+CONTENT_BOTTOM = SLIDE_H - Inches(1.1)   # footer: logo zone and page number
 ROW_GAP = Inches(0.5)
 GUTTER = Inches(0.55)
 
@@ -89,10 +137,14 @@ CHART_TYPES = {
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 FONTS = ASSETS / "fonts"
 SPEC_DIR = Path.cwd()  # set in main(); relative asset paths resolve against it
+DEFAULT_THEME = ASSETS / "theme.json"
 
 
 class SpecError(Exception):
     pass
+
+
+apply_theme(load_theme(DEFAULT_THEME))
 
 
 # ------------------------------------------------------------ measuring ----
@@ -248,21 +300,24 @@ def _text(slide, x, y, w, h, runs_per_para, *, anchor=MSO_ANCHOR.TOP,
     return box
 
 
-def _leaf(slide, x, y, size, color, rotation):
-    """FPG leaf/petal motif, approximated with a rotated teardrop."""
-    shape = _fill(slide.shapes.add_shape(MSO_SHAPE.TEAR, x, y, size, size), color)
-    shape.rotation = rotation
-    return shape
+def _corner_arc(slide, color):
+    """Title-slide accent: a large circle centred on the bottom-right corner,
+    so a quarter of it shows on the slide."""
+    d = Inches(5.0)
+    return _fill(slide.shapes.add_shape(MSO_SHAPE.OVAL, SLIDE_W - d // 2,
+                                        SLIDE_H - d // 2, d, d), color)
 
 
 def _logo(slide, on_dark=False, x=Inches(0.55), y=None):
-    """FairPrice Group logo with brand line, bottom-left. Full colour on a
-    white ground; single-colour white on a dark ground. Never redrawn — a
-    missing asset file is an error."""
-    img = ASSETS / ("logo-white.png" if on_dark else "logo.png")
-    if not img.exists():
-        raise SpecError(f"logo asset missing: {img}. The brand logo must never "
-                        "be recreated — see assets/README.md")
+    """Theme logo, bottom-left: `logo` on white grounds, `logo_on_dark` on
+    dark ones. Nothing is placed when the theme names none. Never redrawn —
+    a named logo whose file is missing is an error."""
+    img = THEME.get("logo_on_dark" if on_dark else "logo")
+    if not img:
+        return
+    if not Path(img).exists():
+        raise SpecError(f"theme logo missing: {img}. A logo must never be "
+                        "recreated — see assets/README.md")
     if y is None:
         y = SLIDE_H - Inches(0.78)
     slide.shapes.add_picture(str(img), x, y, width=LOGO_W)
@@ -311,12 +366,12 @@ def _rasterize_svg(svg_string, width_px):
     return bytes(resvg_py.svg_to_bytes(svg_string=svg_string, width=width_px))
 
 
-def _icon_png(name, color="blue", px=192):
-    """Return a PNG path for a bundled icon, tinted to a brand colour."""
+def _icon_png(name, color="ink", px=192):
+    """Return a PNG path for a bundled icon, tinted to a theme colour."""
     color = _ICON_COLOR_ALIASES.get(color, color)
     if color not in ICON_COLORS:
         raise SpecError(f"icon colour {color!r} not in {sorted(ICON_COLORS)}")
-    key = (name, color, px)
+    key = (name, ICON_COLORS[color], px)
     if key in _ICON_CACHE:
         return _ICON_CACHE[key]
     src = ASSETS / "icons" / f"{name}.svg"
@@ -325,7 +380,7 @@ def _icon_png(name, color="blue", px=192):
                         f"{', '.join(_available_icons())}")
     svg = src.read_text().replace("currentColor", ICON_COLORS[color])
     png = _rasterize_svg(svg, px)
-    out = Path(tempfile.gettempdir()) / f"fpg-icon-{name}-{color}-{px}.png"
+    out = Path(tempfile.gettempdir()) / f"make-slide-icon-{name}-{ICON_COLORS[color][1:]}-{px}.png"
     out.write_bytes(png)
     _ICON_CACHE[key] = str(out)
     return str(out)
@@ -341,7 +396,7 @@ def _resolve_image(path_str):
         raise SpecError(f"image not found: {p}")
     if p.suffix.lower() == ".svg":
         png = _rasterize_svg(p.read_text(), 1800)
-        out = Path(tempfile.gettempdir()) / (p.stem + "-fpg-raster.png")
+        out = Path(tempfile.gettempdir()) / ("make-slide-" + p.stem + "-raster.png")
         out.write_bytes(png)
         return str(out)
     return str(p)
@@ -358,14 +413,14 @@ def _content_header(s, spec, what="content"):
         kicker = str(spec["kicker"]).upper()
         _fit(kicker, 11, title_w, Inches(0.32), "kicker",
              "keep the kicker to ≤ 3 words", bold=True)
-        _text(s, MARGIN, y, title_w, Inches(0.32), [[(kicker, 11, RED, True)]])
+        _text(s, MARGIN, y, title_w, Inches(0.32), [[(kicker, 11, ACCENT, True)]])
         y += Inches(0.4)
     th = _fit(spec["title"], 22, title_w, _lines_h(2, 22), "slide title",
               "the title is a one-sentence assertion of ≤ 15 words", bold=True)
     th = max(th, Inches(0.42))
-    _text(s, MARGIN, y, title_w, th, [[(spec["title"], 22, DARK_BLUE, True)]])
+    _text(s, MARGIN, y, title_w, th, [[(spec["title"], 22, INK, True)]])
     y += th + Inches(0.14)
-    _rect(s, MARGIN + Inches(0.02), y, Inches(0.85), Inches(0.05), RED)
+    _rect(s, MARGIN + Inches(0.02), y, Inches(0.85), Inches(0.05), ACCENT)
     return y + Inches(0.42)
 
 
@@ -410,14 +465,14 @@ def _r_columns(s, b, x, y, w):
     cx = x
     for it in items:
         cy = y
-        _rect(s, cx, cy, col_w, Inches(0.045), RED)
+        _rect(s, cx, cy, col_w, Inches(0.045), ACCENT)
         cy += Inches(0.045) + Inches(0.2)
         if it.get("icon"):
             s.shapes.add_picture(_icon_png(it["icon"], it.get("icon_color", "blue")),
                                  cx, cy, height=Inches(0.52))
             cy += Inches(0.52) + Inches(0.12)
         th, bh = _column_parts(it, col_w)
-        _text(s, cx, cy, col_w, th, [[(it["title"], 14, DARK_BLUE, True)]])
+        _text(s, cx, cy, col_w, th, [[(it["title"], 14, INK, True)]])
         cy += th + Inches(0.12)
         if it.get("body"):
             _text(s, cx, cy, col_w, bh, [[(it["body"], 12, INK, False)]])
@@ -453,7 +508,7 @@ def _r_icons(s, b, x, y, w):
                              cx, cy, height=Inches(0.7))
         cy += Inches(0.7) + Inches(0.18)
         lh, bh = _icon_parts(it, cell_w)
-        _text(s, cx, cy, cell_w, lh, [[(it["label"], 13, DARK_BLUE, True)]])
+        _text(s, cx, cy, cell_w, lh, [[(it["label"], 13, INK, True)]])
         cy += lh + Inches(0.1)
         if it.get("body"):
             _text(s, cx, cy, cell_w, bh, [[(it["body"], 11.5, INK, False)]])
@@ -474,7 +529,7 @@ def _m_points(b, w):
 
 def _r_points(s, b, x, y, w):
     for p in b["items"]:
-        _rect(s, x, y + Inches(0.1), Inches(0.28), Inches(0.045), RED)
+        _rect(s, x, y + Inches(0.1), Inches(0.28), Inches(0.045), ACCENT)
         th = _text_h(str(p), 13, w - POINT_INDENT)
         _text(s, x + POINT_INDENT, y, w - POINT_INDENT, th,
               [[(str(p), 13, INK, False)]])
@@ -521,10 +576,10 @@ def _r_kpis(s, b, x, y, w):
         box = _rect(s, cx, y, tile_w, tile_h, TILE_BG, MSO_SHAPE.ROUNDED_RECTANGLE)
         box.adjustments[0] = 0.08
         _text(s, cx + KPI_PAD, y + Inches(0.32), text_w, Inches(0.75),
-              [[(value, 30, DARK_BLUE, True)]])
+              [[(value, 30, INK, True)]])
         if t.get("delta"):
             _text(s, cx + KPI_PAD, y + Inches(1.12), text_w, Inches(0.35),
-                  [[(str(t["delta"]), 12, RED, True)]])
+                  [[(str(t["delta"]), 12, ACCENT, True)]])
         _text(s, cx + KPI_PAD, y + label_y, text_w, Inches(0.55),
               [[(label, 11, MUTED, True)]])
         cx += tile_w + KPI_GAP
@@ -587,12 +642,12 @@ def _r_chart(s, b, x, y, w):
         chart.legend.include_in_layout = False
         chart.legend.font.size = Pt(11)
         chart.legend.font.name = FONT
-    palette = [DARK_BLUE, LIGHT_BLUE, FP_BLUE, DARK_GREY]  # red is reserved for highlight
+    palette = [INK, SECONDARY, TERTIARY, MUTED]  # accent is reserved for highlight
     if highlight_idx is not None:
         # Mute everything except the message datum (works for pie too).
         for i, point in enumerate(chart.plots[0].series[0].points):
             _fill_chart(point.format,
-                        RED if i == highlight_idx else CHART_MUTE)
+                        ACCENT if i == highlight_idx else CHART_MUTE)
     elif c["kind"] == "pie":
         for i, point in enumerate(chart.plots[0].series[0].points):
             _fill_chart(point.format, palette[i % len(palette)])
@@ -677,7 +732,7 @@ def _r_table(s, b, x, y, w):
     for j, name in enumerate(cols):
         cell = table.cell(0, j)
         cell.fill.solid()
-        cell.fill.fore_color.rgb = DARK_BLUE
+        cell.fill.fore_color.rgb = INK
         _style_cell(cell, str(name), 12, WHITE, bold=True)
     for i, row in enumerate(rows):
         for j, val in enumerate(row):
@@ -687,7 +742,7 @@ def _r_table(s, b, x, y, w):
             _style_cell(cell, str(val), 12, INK, bold=(j == 0))
     if b.get("takeaway"):
         ty = y + table_h + Inches(0.3)
-        _rect(s, x, ty + Inches(0.05), Inches(0.28), Inches(0.045), RED)
+        _rect(s, x, ty + Inches(0.05), Inches(0.28), Inches(0.045), ACCENT)
         _text(s, x + POINT_INDENT, ty - Inches(0.05), w - POINT_INDENT,
               _text_h(b["takeaway"], 12, w - POINT_INDENT),
               [[(b["takeaway"], 12, INK, False)]])
@@ -766,12 +821,12 @@ def _m_process(b, w):
 
 def _r_process(s, b, x, y, w):
     steps = b["steps"]
-    shades = [DARK_BLUE, FP_BLUE, LIGHT_BLUE]
+    shades = [INK, SECONDARY, TERTIARY]
     step_w, h, cells = _process_geometry(b, w)
     cx = x
     for i, (step, (left, text_w, _)) in enumerate(zip(steps, cells)):
         last = i == len(steps) - 1
-        color = RED if (last and b.get("highlight_last", True)) else shades[i % 3]
+        color = ACCENT if (last and b.get("highlight_last", True)) else shades[i % 3]
         chev = _rect(s, cx, y, step_w, h, color,
                      MSO_SHAPE.PENTAGON if i == 0 else MSO_SHAPE.CHEVRON)
         chev.adjustments[0] = PROCESS_ADJ
@@ -817,13 +872,13 @@ def _r_timeline(s, b, x, y, w):
     for i, m in enumerate(ms):
         cx = x + Emu(int(seg * (i + 0.5)))
         pin = Inches(0.22)
-        color = RED if m.get("highlight") else DARK_BLUE
+        color = ACCENT if m.get("highlight") else INK
         _rect(s, cx - Emu(int(pin / 2)),
               track_y - Emu(int(pin / 2)) + Emu(int(Inches(0.035) / 2)),
               pin, pin, color, MSO_SHAPE.OVAL)
         cell_x = cx - Emu(int(cell_w / 2))
         _text(s, cell_x, track_y - Inches(0.62), cell_w, TIMELINE_WHEN_H,
-              [[(str(m["when"]).upper(), 11, RED, True)]], align=PP_ALIGN.CENTER)
+              [[(str(m["when"]).upper(), 11, ACCENT, True)]], align=PP_ALIGN.CENTER)
         _text(s, cell_x, track_y + Inches(0.35), cell_w, text_h,
               [[(m["text"], 12, INK, False)]], align=PP_ALIGN.CENTER)
 
@@ -852,10 +907,10 @@ def _r_callout(s, b, x, y, w):
     text_w, th, bh = _callout_parts(b, w)
     box = _rect(s, x, y, w, h, TILE_BG, MSO_SHAPE.ROUNDED_RECTANGLE)
     box.adjustments[0] = min(0.12, 914400 * 0.1 / int(h))
-    _rect(s, x, y + Inches(0.12), Inches(0.055), h - Inches(0.24), RED)
+    _rect(s, x, y + Inches(0.12), Inches(0.055), h - Inches(0.24), ACCENT)
     ty = y + Inches(0.3)
     if th:
-        _text(s, x + CALLOUT_PAD_X, ty, text_w, th, [[(b["title"], 13, DARK_BLUE, True)]])
+        _text(s, x + CALLOUT_PAD_X, ty, text_w, th, [[(b["title"], 13, INK, True)]])
         ty += th + Inches(0.1)
     _text(s, x + CALLOUT_PAD_X, ty, text_w, bh, [[(b["body"], 12, INK, False)]])
 
@@ -1006,13 +1061,13 @@ def slide_content(prs, spec):
 
 # ---------------------------------------------------- fixed slide types ----
 def slide_title(prs, spec):
-    """Title slide: full Dark Blue ground, red leaf motif bottom-right, white
-    title with a red rule, subtitle and date at left, white logo bottom-left.
+    """Title slide: full ink ground, secondary arc bottom-right, white title
+    with an accent rule, subtitle and date at left, logo (if any) bottom-left.
     Title, rule, subtitle and date flow from the measured title height."""
     _require(spec, ["title"], "title")
     s = _blank_slide(prs)
-    _rect(s, 0, 0, SLIDE_W, SLIDE_H, DARK_BLUE)
-    _leaf(s, SLIDE_W - Inches(2.1), SLIDE_H - Inches(2.1), Inches(3.2), RED, 220)
+    _rect(s, 0, 0, SLIDE_W, SLIDE_H, INK)
+    _corner_arc(s, SECONDARY)
     x = Inches(1.1)
     title_w = SLIDE_W - Inches(2.6)
     th = _fit(spec["title"], 40, title_w, _lines_h(2, 40), "deck title",
@@ -1020,7 +1075,7 @@ def slide_title(prs, spec):
     y = Inches(2.55)
     _text(s, x, y, title_w, th, [[(spec["title"], 40, WHITE, True)]])
     y += th + Inches(0.3)
-    _rect(s, x + Inches(0.05), y, Inches(1.0), Inches(0.07), RED)
+    _rect(s, x + Inches(0.05), y, Inches(1.0), Inches(0.07), ACCENT)
     y += Inches(0.07) + Inches(0.25)
     if spec.get("subtitle"):
         sub_w = SLIDE_W - Inches(3.2)
@@ -1039,9 +1094,9 @@ def slide_agenda(prs, items):
     _cap(items, 6, "items", "agenda")
     s = _blank_slide(prs)
     _text(s, MARGIN, Inches(0.55), Inches(4), Inches(0.35),
-          [[("TODAY", 12, RED, True)]])
+          [[("TODAY", 12, ACCENT, True)]])
     _text(s, MARGIN, Inches(0.95), Inches(6), Inches(0.7),
-          [[("Agenda", 28, DARK_BLUE, True)]])
+          [[("Agenda", 28, INK, True)]])
     y = Inches(2.05)
     row_h = Inches(0.72)
     item_w = SLIDE_W - 2 * MARGIN - Inches(1.0)
@@ -1049,7 +1104,7 @@ def slide_agenda(prs, items):
         _fit(str(item), 14, item_w, row_h, f"agenda item {i + 1}",
              "agenda items fit two lines at 14 pt — shorten it", bold=True)
         _text(s, MARGIN, y, Inches(0.8), row_h,
-              [[(f"{i + 1:02d}", 18, DARK_BLUE, True)]], anchor=MSO_ANCHOR.MIDDLE)
+              [[(f"{i + 1:02d}", 18, INK, True)]], anchor=MSO_ANCHOR.MIDDLE)
         _text(s, MARGIN + Inches(1.0), y, item_w, row_h,
               [[(str(item), 14, INK, True)]], anchor=MSO_ANCHOR.MIDDLE)
         if i < len(items) - 1:
@@ -1060,26 +1115,26 @@ def slide_agenda(prs, items):
 
 
 def slide_section(prs, spec):
-    """Section divider: white ground, slim Dark Blue spine, oversized ghost
-    number, Dark Blue title. Rule and subtitle flow from the title height."""
+    """Section divider: white ground, slim ink spine, oversized ghost number,
+    ink title. Rule and subtitle flow from the title height."""
     _require(spec, ["title"], "section")
     s = _blank_slide(prs)
-    _rect(s, 0, 0, Inches(0.18), SLIDE_H, DARK_BLUE)
+    _rect(s, 0, 0, Inches(0.18), SLIDE_H, INK)
     x = Inches(1.1)
     if spec.get("number"):
         _text(s, SLIDE_W - Inches(5.1), Inches(1.35), Inches(4.1), Inches(4.0),
               [[(str(spec["number"]), 200, TILE_BG, True)]],
               align=PP_ALIGN.RIGHT, wrap=False, content=False)
         _text(s, x, Inches(2.5), Inches(4), Inches(0.4),
-              [[(f"SECTION {spec['number']}", 12, RED, True)]])
+              [[(f"SECTION {spec['number']}", 12, ACCENT, True)]])
     title_w = SLIDE_W - Inches(3.0)
     th = _fit(spec["title"], 32, title_w, _lines_h(2, 32), "section title",
               "section titles fit two lines at 32 pt — echo the agenda wording",
               bold=True)
     y = Inches(3.0)
-    _text(s, x, y, title_w, th, [[(spec["title"], 32, DARK_BLUE, True)]])
+    _text(s, x, y, title_w, th, [[(spec["title"], 32, INK, True)]])
     y += th + Inches(0.25)
-    _rect(s, x + Inches(0.05), y, Inches(0.85), Inches(0.06), RED)
+    _rect(s, x + Inches(0.05), y, Inches(0.85), Inches(0.06), ACCENT)
     y += Inches(0.06) + Inches(0.2)
     if spec.get("subtitle"):
         sub_w = SLIDE_W - Inches(3.4)
@@ -1097,9 +1152,9 @@ def slide_quote(prs, spec):
     text_w = SLIDE_W - Inches(2.8)
     th = _fit(spec["text"], 24, text_w, _lines_h(4, 24), "quote",
               "quotes are ≤ 25 words and fit four lines at 24 pt", bold=True)
-    _rect(s, x, Inches(2.3), Inches(1.0), Inches(0.07), RED)
+    _rect(s, x, Inches(2.3), Inches(1.0), Inches(0.07), ACCENT)
     y = Inches(2.7)
-    _text(s, x, y, text_w, th, [[(spec["text"], 24, DARK_BLUE, True)]])
+    _text(s, x, y, text_w, th, [[(spec["text"], 24, INK, True)]])
     y += th + Inches(0.3)
     if spec.get("attribution"):
         _text(s, x, y, Inches(8), Inches(0.5),
@@ -1190,6 +1245,10 @@ def build(spec, out_path):
     if "agenda" not in spec and len(body) >= 3:
         raise SpecError("decks with 3+ content slides need an 'agenda' list "
                         "(set \"agenda\": [] deliberately only for short decks)")
+    theme_path = Path(spec["theme"]) if spec.get("theme") else DEFAULT_THEME
+    if not theme_path.is_absolute():
+        theme_path = SPEC_DIR / theme_path
+    apply_theme(load_theme(theme_path))
 
     prs = Presentation()
     prs.slide_width = SLIDE_W

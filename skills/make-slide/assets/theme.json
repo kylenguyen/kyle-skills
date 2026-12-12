@@ -1,0 +1,16 @@
+{
+  "name": "Harbour",
+  "font": "Inter",
+  "colors": {
+    "ink": "#0B2545",
+    "secondary": "#1F5F8B",
+    "tertiary": "#2E78A8",
+    "accent": "#C8442A",
+    "muted": "#5C6B7A",
+    "tile": "#F1F5F9",
+    "white": "#FFFFFF"
+  },
+  "svg_extra": ["#2A9D8F", "#E9A23B", "#6A994E"],
+  "logo": null,
+  "logo_on_dark": null
+}
