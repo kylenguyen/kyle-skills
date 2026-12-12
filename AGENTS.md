@@ -4,7 +4,7 @@ Guidance for AI coding agents (Claude Code, Codex, Cursor and similar) working i
 
 ## What this repo is
 
-A collection of Agent Skills for Claude Code. There is no build step or test suite. Most files are Markdown or JSON that an LLM reads at runtime, so the prose is the product: wording changes behaviour. A skill may also ship shell scripts in `scripts/` that it runs as tools.
+A collection of Agent Skills for Claude Code. There is no build step. Skills with a `tests/` folder must pass their tests before commit (for example `python3 skills/make-slide/tests/test_measure.py`). Most files are Markdown or JSON that an LLM reads at runtime, so the prose is the product: wording changes behaviour. A skill may also ship shell or Python scripts in `scripts/` that it runs as tools.
 
 ## Layout
 
@@ -14,7 +14,9 @@ skills/<skill-name>/
   prompts/        # sub-agent prompt templates (orchestrating skills only)
   references/     # material the skill reads on demand: rubrics, schemas, policies
   templates/      # output templates the skill fills in
-  scripts/        # executables the skill runs (shell scripts, Dockerfiles, adapters)
+  scripts/        # executables the skill runs (shell or Python scripts, Dockerfiles, adapters)
+  assets/         # files the scripts use (fonts, icons, themes)
+  tests/          # regression tests for the scripts
 ```
 
 Users install a skill by symlinking or copying `skills/<skill-name>/` into `~/.claude/skills/` or a project's `.claude/skills/` (see README.md). A skill folder must therefore be self-contained: never reference files outside its own directory.
@@ -38,7 +40,7 @@ Users install a skill by symlinking or copying `skills/<skill-name>/` into `~/.c
 ### Scripts (`scripts/`)
 
 - Scripts that run on the user's machine must work in bash 3.2 (the macOS default): no associative arrays, `mapfile` or `${x,,}`.
-- Test scripts against a toy repo before committing; there is no test suite to catch regressions.
+- Test scripts against a toy repo before committing. Where a skill has `tests/`, run them and add a check for any behaviour you change.
 
 ### Cross-file consistency
 
@@ -57,9 +59,10 @@ grep -rn "{WORKER_MODEL}" skills/build-plan/
 
 ## Data handling and safety
 
-These skills are used inside FairPrice Group and drive sub-agents that read repo content and write code or plans.
+These skills drive sub-agents that read repo content and write code, plans or documents.
 
 - Never add real customer data, PII, internal system names, credentials, API keys or unpublished financials to any file, example or test fixture. Use synthetic or public examples.
+- No employer or client branding, logos or internal names in any skill. Brand-specific styling goes in a theme or config file the user supplies.
 - Any skill that searches must tell its agents to put only generic, public framing into queries.
 - Any skill that needs an API key must read it from the environment and never ask the user to paste it or print it.
 - Do not write skills that bypass authentication, disable security controls or take destructive actions without explicit user confirmation.
